@@ -194,6 +194,32 @@ Count and page queries use the session's default isolation; concurrent writes
 can change results between queries or paginated requests. This endpoint has the
 same local-only restriction pending production-grade rate limiting.
 
+## Card search and prices (local development only)
+
+All four endpoints need a session cookie and return `401` without one, before
+any provider call.
+
+| Endpoint | Returns |
+| --- | --- |
+| `GET /cards?q=&set=&rarity=&category=&type=&page=` | `cards`, `page`, `page_size`, `total` (may be null), `has_more`, `stale`, `incomplete` |
+| `GET /cards/sets` | `sets` (app ID, name, series), newest first |
+| `GET /cards/filters` | `rarities`, `categories`, `types` |
+| `GET /cards/{card_id}` | details, `prices` (decimal strings, null if missing), `last_checked_at`, `data_source`, `stale` |
+
+A search needs at least 2 characters of text or one filter; invalid input is
+`422`. `set` and `card_id` are app IDs. An unknown card is `404`.
+
+Data comes from the provider named by `CARD_API_PROVIDER` (default `tcgdex`,
+free, no key). `CARD_API_CALLS_PER_MINUTE` defaults to 60 and
+`CARD_API_PAGE_SIZE` to 24. Searches and card details are cached for 24 hours,
+filter choices for 7 days. Only viewed cards are saved. If the provider cannot be
+used, saved data is returned with `stale` or `incomplete`; with nothing saved the
+response is `503`. At most 4 calls run at once, within 10 seconds per request,
+with a pause after a 429 or three failures. Limits assume one worker.
+
+These endpoints need migration `0005`. Adding or switching a provider is
+described in `brain/card-provider-guide.md`.
+
 ## Database migrations
 
 Alembic uses `DATABASE_URL` from the environment or the root `.env`, with the
