@@ -1,7 +1,7 @@
 # PokéFolio
 
 Next.js App Router frontend with a same-origin `/api/*` proxy to the FastAPI
-backend. Authentication UI is not implemented yet.
+backend. Frontend authentication, a protected dashboard shell, and browser authentication tests are implemented.
 
 ## Local development
 
@@ -101,3 +101,10 @@ identity at ingress or across an authenticated proxy boundary; do not enable
 arbitrary forwarded-IP trust. Keep FastAPI private and use `--no-proxy-headers`
 for the current development topology. Production deployment and distributed
 limiting are outside this step.
+
+## Browser authentication tests
+
+The Chromium-only Playwright harness starts isolated test services and a guarded
+disposable SQLite database. Install its browser with `npx playwright install chromium`, then run `npm run test:e2e`. See [E2E setup and safety notes](tests/e2e/README.md)
+for prerequisites, production-build mode, resource isolation, artifact policy,
+and environment restrictions. The suite includes comprehensive authentication workflows and a public-page smoke test.

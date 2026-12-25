@@ -39,3 +39,12 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Browser test artifacts (recordings are disabled by default)
+/test-results/
+/playwright-report/
+/playwright/.cache/
+/blob-report/
+
+# app runner state and logs
+/.app-runner/

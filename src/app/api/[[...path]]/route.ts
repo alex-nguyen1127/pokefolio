@@ -1,3 +1,5 @@
+import { backendOrigin } from "../../../lib/api/backend-origin";
+
 /** Server-only, uncached API transport. FastAPI owns authentication and CSRF. */
 const noStore = "private, no-store, max-age=0, must-revalidate";
 const requestHeaders = [
@@ -8,19 +10,6 @@ const hopHeaders = [
   "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
   "te", "trailer", "transfer-encoding", "upgrade",
 ];
-
-function backendOrigin(): URL {
-  const origin = new URL(
-    process.env.POKEFOLIO_BACKEND_ORIGIN ?? "http://127.0.0.1:8000",
-  );
-  if (
-    !["http:", "https:"].includes(origin.protocol) || origin.username ||
-    origin.password || origin.pathname !== "/" || origin.search || origin.hash
-  ) {
-    throw new Error("Invalid backend origin configuration");
-  }
-  return origin;
-}
 
 async function proxy(request: Request): Promise<Response> {
   // Read request-time data outside the error handler so Next.js can correctly
