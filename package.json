@@ -17,7 +17,11 @@
     "test:session": "node scripts/test_server_session.mjs",
     "test:auth": "node scripts/test_auth_provider.mjs",
     "test:api": "node scripts/test_api_client.mjs",
-    "test:proxy": "backend/.venv/bin/python scripts/test_api_proxy.py"
+    "test:proxy": "backend/.venv/bin/python scripts/test_api_proxy.py",
+    "test:runner": "backend/.venv/bin/python scripts/test_app_runner.py",
+    "app:start": "backend/.venv/bin/python scripts/app_runner.py start",
+    "app:stop": "backend/.venv/bin/python scripts/app_runner.py stop",
+    "app:status": "backend/.venv/bin/python scripts/app_runner.py status"
   },
   "dependencies": {
     "next": "16.4.6",

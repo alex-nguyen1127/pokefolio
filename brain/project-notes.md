@@ -1,0 +1,170 @@
+# Project notes
+
+Back to [[index]]. Deployment: [[deploy-guide]].
+
+Every test suite and static check below has been run; results are in
+[[test-baseline]]. The install and run-locally steps come from the READMEs and
+have not been run.
+
+## What the app does
+
+PokéFolio tracks a Pokémon card portfolio.
+
+- **Frontend:** Next.js 16 App Router, React 19, Tailwind 4 (`src/`). It has a
+  landing page, register, login, logout and a protected dashboard shell.
+- **Proxy:** the browser calls only same-origin `/api/*`.
+  `src/app/api/[[...path]]/route.ts` forwards to FastAPI and forces `no-store`.
+- **Backend:** FastAPI, SQLAlchemy 2, psycopg 3 (`backend/app/`).
+  - `/health`, `/health/db`
+  - `/auth/register`, `/auth/login`, `/auth/me`, `/auth/logout`
+  - `/users/{id}/holdings` (GET), `/users/{id}/transactions` (GET, POST), owner only
+- **Database:** PostgreSQL 17 from `compose.yaml`, on `127.0.0.1:5432`. Alembic
+  migrations 0001-0004 create cards, users, transactions and sessions.
+- **Security rules:** hashed session tokens in an HttpOnly cookie, a trusted
+  Origin required on unsafe methods, 5 logins and 3 registrations per minute.
+
+The holdings and transaction APIs exist, but the dashboard UI does not use them
+yet. No API or migration adds cards, so the `cards` table needs separate seeding.
+
+## Install
+
+From the repository root:
+
+```sh
+npm ci
+python3 -m venv backend/.venv    # only if it is missing
+backend/.venv/bin/python -m pip install -r backend/requirements-dev.txt
+npx playwright install chromium
+```
+
+The root `.env` needs `POSTGRES_PASSWORD` and `DATABASE_URL`.
+`POKEFOLIO_TEST_DATABASE_URL` is optional. Never copy their values into notes.
+
+## Run locally
+
+From the repository root:
+
+```sh
+npm run app:start     # database, backend and frontend; prints the link when ready
+npm run app:status
+npm run app:stop      # stops the backend and frontend; the database keeps running
+```
+
+The servers keep running after the command exits. State and private logs are in
+`.app-runner/`. Start never applies migrations: exit code 3 means they are
+pending and the user must approve step 2 below. Stop the app before
+`npm run test:proxy`, which needs port 3000. See [[app-runner-spec]].
+
+To run it by hand instead:
+
+1. Database, from the root: `docker compose up -d db`
+2. Migrations, on first setup or after a new migration. This changes the
+   development database: `cd backend && .venv/bin/python -m alembic upgrade head`
+3. Backend, from `backend/`:
+
+   ```sh
+   export POKEFOLIO_TRUSTED_ORIGINS=http://localhost:3000
+   export POKEFOLIO_ENV=development
+   export POKEFOLIO_SESSION_COOKIE_SECURE=false
+   .venv/bin/python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000 --no-proxy-headers
+   ```
+
+4. Frontend, in another terminal from the root: `npm run dev -- --port 3000`
+5. Open http://localhost:3000. Do not use `127.0.0.1:3000`; it is a different
+   origin and is not trusted.
+
+## Test suites
+
+Run from the repository root unless noted. Counts are test functions in the source.
+
+| Suite | Command | Covers |
+| --- | --- | --- |
+| App runner | `npm run test:runner` | Stand-in servers and commands; no database |
+| Backend | `cd backend && .venv/bin/python -m unittest discover -s tests -v` | 107 tests, 3 of them PostgreSQL |
+| API client | `npm run test:api` | 10 tests |
+| Auth provider | `npm run test:auth` | 15 tests |
+| Server session | `npm run test:session` | 16 tests |
+| Register form | `npm run test:register` | 17 tests |
+| Login form | `npm run test:login` | 21 tests |
+| Dashboard | `npm run test:dashboard` | 12 tests |
+| Navigation | `npm run test:navigation` | 19 tests |
+| Proxy integration | `npm run test:proxy` | Live Next.js and FastAPI; port 3000 must be free |
+| Login integration | `npm run test:login:integration` | Live services |
+| Dashboard integration | `npm run test:dashboard:integration` | Live services |
+| Browser E2E | `npm run test:e2e` | 17 Chromium scenarios on `next dev` |
+| Browser E2E, production build | `npm run test:e2e -- --production` | Same scenarios on `next build` and `next start` |
+
+Static checks: `npm run lint`, `npx tsc --noEmit`, `npm run build`.
+
+Run the three integration runners and E2E one at a time. They temporarily modify
+`tsconfig.json` and `next-env.d.ts`, then restore them.
+
+### PostgreSQL tests
+
+Three tests use real PostgreSQL: `test_transactions_postgres.py`,
+`test_registration_postgres.py`, and `PostgreSQLCurrentUserTests` in
+`test_current_user.py`.
+
+- `backend/README.md` calls them opt-in, but importing `app.db.session` loads the
+  root `.env`. `POKEFOLIO_TEST_DATABASE_URL` is set there, so plain test
+  discovery should run them.
+- To skip them, put `POKEFOLIO_TEST_DATABASE_URL=` (empty) before the command.
+  An existing variable, even an empty one, is not overridden by `.env`.
+- The configured test database is `pokefolio_test`, on the same server and with
+  the same `pokefolio` role as the development database. The backend README
+  recommends a separate instance and role.
+- They refuse any other database name, work in a randomly named schema, and drop
+  only that schema. An interrupted run can leave a schema behind.
+
+## Patterns the tests follow
+
+### Backend: `backend/tests/test_<area>.py`
+
+- Standard `unittest`: `<Area>Tests` classes and descriptive
+  `test_<behavior>` methods. Not pytest.
+- `setUp` builds in-memory SQLite. API tests override `get_session` and patch
+  `get_session_factory` to raise if the development database is touched.
+- Cleanup uses `addCleanup`; environment changes use `patch.dict`.
+- API tests use `TestClient` with `Origin: http://localhost:3000`.
+- Auth tests call `isolate_auth_rate_limit` from `rate_limit_helpers.py`.
+- PostgreSQL tests use `skipUnless`, a database name check and a random schema.
+
+### Frontend: `scripts/test_<area>.mjs`
+
+- `node:test` and `node:assert/strict`, with jsdom and React `act` for components.
+- Source is compiled with TypeScript into a temporary directory. `registerHooks`
+  replaces `next/*` and `server-only` with small mocks.
+- `fetch` is mocked and restored in `afterEach` or `after`.
+- Local helpers such as `mount`, `fill`, `submit` and `fieldError`; sentence-style
+  test names. Each new suite gets a `test:<area>` script in `package.json`.
+
+### Live integration: `scripts/test_<area>_page.py`, `scripts/test_api_proxy.py`
+
+- Plain Python scripts with `main()`, `check(condition, message)` and a final
+  `PASS:` or `FAIL:` line.
+- Shared helpers come from `test_api_proxy.py`: `server`, `wait_ready`,
+  `unused_port`, `preserve_next_config`.
+- `backend/tests/proxy_backend.py` supplies a disposable SQLite backend and
+  forbids the PostgreSQL factory. The runners blank both database URLs.
+
+### Browser: `tests/e2e/*.spec.ts`
+
+- Playwright, Chromium only, one worker, no retries. Start it through
+  `npm run test:e2e`; direct Playwright runs are refused.
+- Auth specs import `test` and `expect` from `auth-fixtures.ts` and use its `auth`
+  helpers: `seed`, `login`, `dashboard`, `allow`, `flags`, `stage`.
+- Names look like `auth-NN description`. New scenarios are also listed in
+  `tests/e2e/README.md`.
+- Expected browser errors must be declared with `auth.allow`; others fail the test.
+
+### Everywhere
+
+- Use synthetic accounts only (`@example.com` or `@example.test`).
+- Never print credentials, cookies, tokens, response bodies or raw server logs.
+
+## Environment files and Git
+
+- The root `.gitignore` contains `.env*`, which covers `.env` and `.env.local`.
+- The only env file found is the root `.env`. It has no entry in the Git index,
+  so it is not tracked. Older commits were not searched.
+- `.env*` also ignores `.env.example`; committing one would need an exception.
