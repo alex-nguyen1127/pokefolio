@@ -34,12 +34,18 @@ Rules:
 
 1. Read the API's terms and limits, and do a small approved live check.
 2. Write the module with a factory taking the gateway.
-3. Register it: `PROVIDERS["name"] = ("Display name", Factory)`.
+3. Give the class a `display_name` (users see it on the search and card pages)
+   and register it: `PROVIDERS["name"] = (Provider.display_name, Factory)`.
 4. Add a fake of its responses and a subclass of `AdapterContract` in
    `tests/test_cards_tcgdex.py`. Run the whole backend suite.
 5. Add its terms to the boundary test's pattern and its module to `ALLOWED` in
    `tests/test_cards_swap.py`.
-6. Allow its image host in the frontend setting (part 2).
+6. Set `NEXT_PUBLIC_CARD_IMAGE_HOST` to its HTTPS image host (default in
+   `next.config.ts`): a lowercase host name, optionally with a non-default port,
+   without `https://` or a path. A malformed value is a configuration error.
+   The value is written into the built files, so a production build must be
+   rebuilt (`npm run build`) after changing it; `next dev` only needs a restart.
+   Other hosts show a placeholder.
 
 A metered API also needs a key setting and credit tracking. Neither exists yet.
 Keys go in the environment or `.env`, never in code or notes.

@@ -123,6 +123,8 @@ def _number_key(number: str) -> tuple:
 
 
 class TCGdexProvider(CardProvider):
+    display_name = "TCGdex"  # Shown to users beside this provider's data.
+
     def __init__(self, gateway: ProviderGateway) -> None:
         self._gateway = gateway
 

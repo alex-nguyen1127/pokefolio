@@ -147,7 +147,7 @@ class CardService:
             "cards": self._save_page(cards), "page": page, "page_size": self.page_size,
             "total": total,
             "has_more": len(matches["cards"]) > page * self.page_size or not complete,
-            "stale": stale, "incomplete": incomplete,
+            "stale": stale, "incomplete": incomplete, "data_source": display_name(self.key),
         }
 
     @staticmethod
@@ -212,7 +212,7 @@ class CardService:
             "cards": matches[start:start + self.page_size], "page": page,
             "page_size": self.page_size, "total": len(matches),
             "has_more": len(matches) > page * self.page_size,
-            "stale": False, "incomplete": True,
+            "stale": False, "incomplete": True, "data_source": display_name(self.key),
         }
 
     # Filter choices

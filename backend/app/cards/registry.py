@@ -9,7 +9,7 @@ from app.cards.types import ProviderConfigurationError
 
 DEFAULT_PROVIDER = "tcgdex"
 # Setting value -> (name shown to users, factory taking the shared gateway).
-PROVIDERS = {"tcgdex": ("TCGdex", TCGdexProvider)}
+PROVIDERS = {"tcgdex": (TCGdexProvider.display_name, TCGdexProvider)}
 
 
 def configured_provider(gateway: ProviderGateway) -> tuple[str, CardProvider]:

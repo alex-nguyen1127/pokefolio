@@ -107,6 +107,8 @@ def main():
             "POKEFOLIO_E2E_RUN_DIR": str(directory),
             "POKEFOLIO_E2E_RUN_ID": run_id, "PYTHONPATH": str(ROOT / "scripts"),
             "NEXT_TELEMETRY_DISABLED": "1", "PYTHONDONTWRITEBYTECODE": "1",
+            # Synthetic image host; the browser tests answer it without any network.
+            "NEXT_PUBLIC_CARD_IMAGE_HOST": "images.example.test",
             "PLAYWRIGHT_NO_COPY_PROMPT": "1",
         }
         # Prevent inherited debug/reporting options from enabling sensitive artifacts.

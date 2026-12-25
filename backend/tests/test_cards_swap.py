@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.cards import registry
+from app.cards.providers.tcgdex import TCGdexProvider
 from app.cards.types import ProviderUnavailable
 from app.models import (
     CardApiCache, CardExternalId, CardSetExternalId, Transaction,
@@ -55,6 +56,16 @@ class ProviderSwapTests(CardApiTestCase):
                          ["Series Two", "Series One"])
         self.assertEqual(self.get("/cards/filters")["rarities"], ["Sparkly"])
         self.assertEqual(self.tcgdex.calls, [])
+
+    def test_search_names_the_provider_in_use(self):
+        self.assertEqual(self.get("/cards?q=testmon")["data_source"],
+                         TCGdexProvider.display_name)
+        self.switch()
+        self.assertEqual(self.get("/cards?q=testmon")["data_source"], "Second API")
+        # Also when the answer comes from saved cards after a failure.
+        self.second.error = ProviderUnavailable()
+        saved = self.get("/cards?q=testmon%201")
+        self.assertEqual((saved["incomplete"], saved["data_source"]), (True, "Second API"))
 
     def test_failure_on_a_later_cursor_page_returns_what_arrived(self):
         self.switch()

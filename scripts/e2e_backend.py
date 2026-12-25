@@ -15,6 +15,13 @@ if (not _directory.name.startswith("pokefolio-proxy-e2e-") or _database != _dire
 # This existing fixture refuses preexisting databases and forbids PostgreSQL use.
 from tests.proxy_backend import app as backend, engine
 from app.core.rate_limit import AuthRateLimiter
+from app.cards import registry
+from e2e_cards import SyntheticProvider
+
+# Card pages use synthetic data; proxy_backend already refuses provider traffic.
+registry.PROVIDERS["e2e"] = ("Synthetic Cards", lambda gateway: SyntheticProvider())
+os.environ["CARD_API_PROVIDER"] = "e2e"
+os.environ["CARD_API_PAGE_SIZE"] = "24"
 
 # Match PostgreSQL timestamptz serialization in SQLite test data at insertion,
 # before real registration refresh/serialization. No auth response is fabricated.

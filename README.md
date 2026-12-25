@@ -1,7 +1,22 @@
 # PokéFolio
 
 Next.js App Router frontend with a same-origin `/api/*` proxy to the FastAPI
-backend. Frontend authentication, a protected dashboard shell, and browser authentication tests are implemented.
+backend. Frontend authentication, a protected dashboard shell, card browsing and
+browser tests are implemented.
+
+## Card pages
+
+Signed-in users search English cards at `/dashboard/cards` (the "Browse cards"
+link) and open a card at `/dashboard/cards/[id]` for details and current market
+prices. The search is kept in the page address. Card images load straight from
+one HTTPS host, set by `NEXT_PUBLIC_CARD_IMAGE_HOST` (default in
+`next.config.ts`). Give a lowercase host name, optionally with a non-default
+port, such as `assets.tcgdex.net`. A value with `https://`, a path or spaces stops
+Next.js with a configuration error.
+
+The value is written into the built files. After changing it, run
+`npm run build` again before `npm run start`; restarting a production server is
+not enough. `npm run dev` only needs a restart.
 
 ## Local development
 
@@ -66,6 +81,7 @@ frontend-origin allowlist. Do not log cookies, credentials, or Set-Cookie header
 npm run lint
 npx tsc --noEmit
 npm run build
+npm run test:cards
 npm run test:proxy
 ```
 
@@ -107,4 +123,4 @@ limiting are outside this step.
 The Chromium-only Playwright harness starts isolated test services and a guarded
 disposable SQLite database. Install its browser with `npx playwright install chromium`, then run `npm run test:e2e`. See [E2E setup and safety notes](tests/e2e/README.md)
 for prerequisites, production-build mode, resource isolation, artifact policy,
-and environment restrictions. The suite includes comprehensive authentication workflows and a public-page smoke test.
+and environment restrictions. The suite includes authentication workflows, card pages with synthetic data, and a public-page smoke test.

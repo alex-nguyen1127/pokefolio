@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { register } from "../../lib/api/auth";
 import { ApiError } from "../../lib/api/errors";
 
@@ -20,6 +20,8 @@ function failureMessage(error: ApiError): string {
   return "We couldn't confirm registration. Please try signing in, or try again later.";
 }
 
+const noSubscription = () => () => {};
+
 export function RegisterForm() {
   const router = useRouter();
   const [errors, setErrors] = useState<Errors>({});
@@ -32,6 +34,18 @@ export function RegisterForm() {
   const submitting = useRef(false);
   const mounted = useRef(false);
   const alert = useRef<HTMLDivElement>(null);
+  const done = useRef(false);
+  // False in server HTML and until hydration: a click then would submit natively
+  // and lose what was typed. The inputs stay usable, and keep their text.
+  const ready = useSyncExternalStore(noSubscription, () => true, () => false);
+
+  // Next keeps a left page. After a success, unlock it for the next visit.
+  useLayoutEffect(() => () => {
+    if (!done.current) return;
+    done.current = false;
+    submitting.current = false;
+    setPending(false);
+  }, []);
 
   useEffect(() => {
     mounted.current = true;
@@ -82,8 +96,9 @@ export function RegisterForm() {
       // Confirmation stays local. Passwords are submitted exactly as entered.
       await register({ email, password });
       succeeded = true;
+      form.reset();
       if (mounted.current) {
-        form.reset();
+        done.current = true;
         // Step 5.5: show an account-created message for registered=1. No session.
         router.replace("/login?registered=1");
       }
@@ -106,9 +121,10 @@ export function RegisterForm() {
       setMessage(failureMessage(error));
     } finally {
       // Keep the form locked after success while the router completes navigation.
-      if (!succeeded) {
+      // A page left while waiting will not navigate, so unlock it too.
+      if (!succeeded || !mounted.current) {
         submitting.current = false;
-        if (mounted.current) setPending(false);
+        setPending(false);
       }
     }
   }
@@ -140,7 +156,7 @@ export function RegisterForm() {
       </button>
       {message && <div ref={alert} tabIndex={-1} role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm leading-6 text-red-800 outline-none focus-visible:ring-2 focus-visible:ring-red-700">{message}</div>}
       <div>
-        <button type="submit" disabled={pending || coolingDown} className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-900 px-4 py-3.5 text-sm font-semibold text-white transition hover:bg-emerald-800 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-emerald-700 disabled:cursor-not-allowed disabled:opacity-60">
+        <button type="submit" disabled={!ready || pending || coolingDown} className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-900 px-4 py-3.5 text-sm font-semibold text-white transition hover:bg-emerald-800 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-emerald-700 disabled:cursor-not-allowed disabled:opacity-60">
           {pending && <span aria-hidden="true" className="size-4 animate-spin rounded-full border-2 border-white/40 border-t-white motion-reduce:animate-none" />}
           {pending ? "Creating account…" : coolingDown ? `Try again in ${secondsRemaining}s` : "Create account"}
         </button>

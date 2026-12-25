@@ -238,3 +238,286 @@ here; [[api-integration-build]] reports them passing.
 Safety: the development database is still at `0004`, with the same schema hash,
 row counts and row hashes before and after (read-only). No provider request was
 made. Temporary files and schemas were removed.
+
+## Part 2 (frontend): 2026-12-25
+
+Overall: **FAIL**. The card pages behave as specified, but one new browser test,
+`cards-02`, fails intermittently on the production build (7 of 11 runs), so the
+new tests do not reliably pass. Nothing in [[test-baseline]] fails. Spec:
+[[api-integration-spec]]. Build: [[api-integration-build]]. Tree: uncommitted on
+`b6b7b67`. No application code was changed.
+
+### Criteria
+
+| # | Result | Evidence |
+| --- | --- | --- |
+| 12 | PASS | Real browser: submit-only search, filters reset the page, reload and Back/Forward restore search and form, page past the end explained, repeated or malformed parameters handled, text cut to 100 characters, no search below 2 characters without a filter. Unknown set, type or category give the 422 message. Older responses are aborted and ignored. |
+| 13 | PASS | Details, prices, source, date, 1st Edition and non-affiliation notes; missing price "Unavailable", never $0; absent, failed and other-host images get a placeholder; unknown or malformed ID shows "Card not found". The back link always stays on the search page. |
+| 14 | PASS | Anonymous and bad-cookie requests for both pages (HTML, RSC, full-segment RSC) give a redirect to login with the query and no page content or email. A tree prefetch returns only route structure; a plain prefetch is 404, as on `/dashboard`. Revoked sessions redirect on click, focus, Back and API 401. After sign-out (same or other tab), Back shows nothing private. |
+| 15 | **FAIL** | No provider or image host is contacted by tests and no baseline name fails, but `cards-02` is flaky (T1). |
+
+Design: route protection is as strong as `(protected)` for content. `(protected)`
+checks in layout and page; `(cards)` checks in the page only, so a future page in
+that group must remember the check. No card data is fetched on the server.
+No `next/image` requests. Only `next.config.ts` names TCGdex in `src/` and config.
+No sideways scrolling at 360 or 1280px, also with very long values.
+
+### Defects
+
+**T1, medium (test): `cards-02` is flaky.** `npm run test:e2e -- --production
+--grep cards-02` fails about two runs in three at the set selection
+(`tests/e2e/cards.spec.ts`, after the Clear click). Dev mode passed 4 of 4.
+The address and name box clear at once, but the selects follow 4-16 ms later
+(`go` in `src/components/cards/card-search.tsx`). The test picks a set inside
+that window, so the old `type=Water` is sent and there are no matches. A
+temporary copy of the steps passed 1 of 8 runs; waiting for the Pokémon type
+select to be empty after Clear made it 8 of 8. A person cannot act that fast.
+The test was not changed.
+
+**D3, medium: returning to the tab wipes the form.** On a card page or search,
+switch away and back (or fire a window `focus` event). "Loading your dashboard…"
+replaces the page, unsent text and "Find a set" are lost, the scroll position
+moves (1200 to 273px in the probe) and search, sets and filters are each
+requested twice (the card twice on a card page). Cause: `useProtectedSession`
+calls `refreshSession` (status `loading` unmounts the children in
+`dashboard-shell.tsx`) and then `router.refresh`, which gives a new provider key
+(`authenticated-cards.tsx`). The hook is older; the card pages are the first
+with state to lose. Applied search and page survive, so no criterion fails.
+Fix before release is recommended.
+
+**Low:**
+
+- "Loading your dashboard…", "Your dashboard is temporarily unavailable" and
+  "Dashboard content is hidden" also appear on card pages.
+- "Card not found" and the loaded card are not announced to screen readers (the
+  loading status is just removed). List warnings are live regions inserted with
+  their text, which some readers skip. Retry buttons drop focus when they vanish.
+- `README.md` and [[card-provider-guide]] say the image host is read at start, or
+  "rebuild or restart". The value is inlined into the built files, so
+  `next start` needs a rebuild. Only `next dev` needs just a restart. A value
+  with `https://` or a slash would silently show only placeholders.
+- "1 matching sets".
+
+Observations: submitting an unchanged search requests it again; type-ahead on the
+closed set select searches at once; `%`, `#`, `\` disappear from the box after
+submit.
+
+### Deviations
+
+| Item | Assessment |
+| --- | --- |
+| Separate `(cards)` route group | Acceptable. Needed to return with the query. |
+| Removing `%`, `#`, `\`, control characters | Acceptable. Required by the unchanged `safeReturnPath`; no effect on normal card names. |
+| Search page note names no data source | Needs the user's decision. The spec's note is not limited to one page; the card page names the source, the search page says "external service". Naming it there needs an API field. |
+| "Loading your dashboard…" wording | Acceptable, low cosmetic defect. |
+
+### Regression
+
+One suite at a time, `NEXT_TELEMETRY_DISABLED=1`.
+
+| Check | Result |
+| --- | --- |
+| Lint, type check, `npm run build` | exit 0 |
+| Backend | 183 passed, 0 skipped; all 107 baseline names present |
+| `test:api`, `auth`, `session`, `register`, `login`, `dashboard`, `navigation`, `cards` | 10, 15, 16, 17, 21, 12, 19, 24 passed; all 110 baseline names present |
+| `test:runner`, `proxy`, `login:integration`, `dashboard:integration` | PASS |
+| `test:e2e` (dev) | 26 passed |
+| `test:e2e -- --production` | **25 passed, 1 failed (`cards-02`)** |
+
+Added (appended; no existing test changed): `cards-08` (sign-out and Back),
+`cards-09` (signed-out HTML and RSC), one `test:cards` case (hostile card
+addresses), and two rows in `tests/e2e/README.md`. [[project-notes]] still gives
+the earlier counts (23 card tests, 24 scenarios).
+
+The E2E harness changes only register a synthetic provider, set a synthetic image
+host and let the reporter name `cards-NN`. Nothing was skipped or weakened.
+
+### Live check
+
+Real frontend (production build) and backend, disposable SQLite, synthetic user.
+37 GET requests to TCGdex: 28 API, 8 images from the browser, 1 image by `curl`.
+Further images were blocked. API calls were not paced (the app makes them).
+
+- First `/cards/filters` 0.41s, `/cards/sets` 1.91s. Meanwhile the page is usable,
+  shows "Loading sets…" and the set select holds only "All sets".
+- 206 sets in 20 series, 33 rarities, no Pocket series. "base" narrowed to 8 sets
+  and selecting Base Set gave 102 cards.
+- `charizard` + Fire: 98 cards, 5 pages; page 2 made no provider call.
+- Charizard V (Brilliant Stars 154): details, holofoil prices, source and date;
+  the large image loaded (600x825). A thumbnail URL returned `image/webp`.
+- No budget timeout, pause or mismatch.
+
+Not verified: a full grid of real thumbnails (mostly blocked for the request
+limit), a real screen reader, native select keyboard behavior outside headless
+Chromium, other browsers, physical phones, HTTPS. The development database was
+not connected to by the app or these probes.
+
+## Part 2 recheck: 2026-12-25 (evening)
+
+Overall: **FAIL**. The T1 and D3 symptoms are fixed and the listed suites passed in
+the final regression, but the D3 fix opens a way to see a protected page without
+a session check (D4), and `cards-01` is flaky (T2). Spec: [[api-integration-spec]].
+Build: [[api-integration-build]]. Tree: uncommitted on `b6b7b67`. No application
+code and no existing test was changed. Browser probes used disposable SQLite
+stacks, synthetic users and no provider requests.
+
+### 1. T1: fixed
+
+Every action now reads the address when it happens (`latest()` in
+`card-search.tsx`). `npm run test:e2e -- --production --grep cards-02` passed
+15 of 15 (before: failed 7 of 11).
+
+### 2. D3 and session protection
+
+Passed on `/dashboard`, card search and card page, in Chromium:
+
+- During a held recheck the content is invisible, out of the accessibility tree
+  and not reachable with Tab.
+- Revocation, expiry, sign-out here and in another tab (also during an in-flight
+  check, with the old 200 delivered late), account switch (notified, unnotified
+  and in flight) removed the content and never showed it again, including on
+  Back, Forward and a persisted `pageshow`.
+- `/auth/me` 503, network failure, invalid body (and timeout on search) removed
+  the content from the DOM. Recovery fetches a fresh page.
+- Same-user re-login works (after a reload where D5 applies). A later recheck
+  hides and restores without a server refresh.
+- Unsent text, set search, scroll (1280 and 360px; card page) survive repeated
+  `focus`, `visibilitychange` and `pageshow`, with no card or RSC request.
+- Real back/forward cache was reached only while signed in (`/dashboard`). After
+  sign-out, revocation or outage Chromium did not restore the page.
+
+Keeping hidden data in the DOM during a check: no weakening found. The spec and
+READMEs promise hiding, not removal; the data stays readable to developer tools
+and extensions.
+
+Skipping the refresh for the same user: **yes, it weakens protection** (D4). It
+also makes two documentation statements inaccurate (L1).
+
+### 3. cards-01: test defect
+
+The `signIn` helper (`tests/e2e/cards.spec.ts`, line 37) clicks as soon as the
+server-rendered form is visible. If React has not hydrated, the browser submits
+natively (`POST /login`), the page reloads with an empty form, and
+`toHaveURL` times out. In all 8 traced failures the second sign-in click was
+before hydration; in the 2 traced passes both clicks were after it. Delaying the
+scripts reproduces it at will, and signing in after hydration then works. The
+password goes in the POST body, never the address. It is hydration time, not a
+first compile: `/login` was already compiled. Fix: make the helper wait until the
+form is interactive. I did not change it.
+
+Every run used a new, cold Next build directory.
+
+| Dev runs (awake unless noted) | Passed | Failed |
+| --- | --- | --- |
+| Full suite, plain | 7 | 3 (two while the laptop was sleeping) |
+| Full suite, traced | 6 | 0 |
+| `cards-01` alone | 8 | 2 |
+| `cards-01` alone, 20 busy processes on 10 cores | 1 | 9 |
+| Same, traced | 2 | 8 |
+| `cards-11` alone, idle / loaded | 10 / 6 | 0 / 0 |
+
+Plain full-suite failures: run 1 `auth-03` (a baseline test) and `cards-06`;
+run 2 `cards-01` and `cards-11`; run 5 `cards-01`. Runs 1 and 2 overlapped
+system sleep in `pmset -g log` (17:19-17:30). `auth-03`, `cards-06` and
+`cards-11` did not fail again in 14 later full runs, so I attribute them to
+sleep; that is from timing, not a trace. Later runs used `caffeinate`.
+
+### 4. Other fixes
+
+| Fix | Result |
+| --- | --- |
+| `data_source` | PASS: "an external service" before a search, then the provider's name |
+| Card wording | PASS: loading, unavailable and hidden states; dashboard wording unchanged |
+| Announcements and focus | PASS in the DOM: loading, loaded, not found; focus kept after each retry |
+| Image host validation | PASS: scheme, slash, uppercase, `:443`, space and `user@` rejected; `next build` fails |
+| "1 matching sets" | Unchanged, waiting for the user |
+
+### Defects
+
+**D4, medium, new with the D3 fix: after a tab return, Back shows an earlier
+protected page without a check.** The old `router.refresh()` after each check
+also discarded pages kept from earlier client navigation; the same-user path now
+keeps them (`use-protected-session.ts`, line 42).
+
+1. Sign in, open `/dashboard`, click "Browse cards".
+2. Return to the tab (fire `focus`), then revoke the session, or make
+   `/auth/me` fail and return to the tab again so the page is hidden.
+3. Press Back.
+
+The dashboard, with the account email, stays on screen. The same happens from a
+card page to the search page in an outage. Current code: 9 of 9 (dashboard
+revoked, dashboard outage, card outage, 3 each). A scratch copy with the old
+shell and hook: 0 of 9 stayed visible (6 flashed briefly). Without a tab return
+both versions show the page. A possible fix is to check the session whenever a
+kept page is shown again, which would also cover D6.
+
+**D5, medium, older than part 2: the sign-in form stays on "Signing in…".**
+After signing in, any return to `/login` in the same tab (own sign-out, expiry,
+revocation, sign-out elsewhere) shows a disabled form until reload. Same on
+`b6b7b67`. The form stays locked after success (`login-form.tsx`, lines
+106-108) and Next keeps the page. It affects signing back in to card pages
+(criterion 14).
+
+**D6, medium, older than part 2: Back after leaving for the landing page.** Sign
+in, click the PokéFolio brand link, sign out in another tab (or revoke), press
+Back: the dashboard and email stay on screen. Same on `b6b7b67`. Card pages in
+this case flash and then redirect.
+
+**T2, medium (test): `cards-01` is flaky** (section 3). `cards-06` uses the same
+helper, and `auth.login` in `auth-fixtures.ts` also clicks without waiting.
+
+**L1, low:** `src/lib/auth/README.md` says same-user revalidation replaces stale
+client state, and `tests/e2e/README.md` (line 168) says a notification triggers
+`/me` and server validation. Neither happens now for the same user.
+
+### Regression
+
+One at a time, `NEXT_TELEMETRY_DISABLED=1`, all exit 0.
+
+| Check | Result |
+| --- | --- |
+| Lint, `tsc --noEmit`, `npm run build` | no errors |
+| Backend | 184 passed, 0 skipped |
+| `test:api`, `auth`, `session`, `register`, `login`, `dashboard`, `navigation`, `cards` | 10, 15, 16, 17, 21, 12, 19, 34 passed, 0 skipped |
+| `test:runner`, `proxy`, `login:integration`, `dashboard:integration` | PASS |
+| `test:e2e -- --production` | 28 passed |
+| Baseline names | none missing (107 backend, 110 Node, 17 E2E) |
+
+Tracked test changes are additions only (`test_cards_swap.py`; harness lines).
+Git cannot compare the untracked `test_cards.mjs` and `cards.spec.ts`; my
+earlier `cards-08`, `cards-09` and hostile-address case are present.
+
+Added: `cards-11` (sign-out in another tab during a check) and its row in
+`tests/e2e/README.md`, correcting the card count there to 11. D4-D6 have no test
+in the suite. [[project-notes]] still counts 27 browser scenarios; there are 28.
+
+Not verified: a real screen reader, a real tab switch (events were dispatched),
+other browsers, phones, HTTPS, real provider data. The development database was
+not connected to.
+
+## Part 2 final recheck: 2026-12-25 (focused)
+
+**PASS.** Spec: [[api-integration-spec]]. Build: [[api-integration-build]].
+Tree: uncommitted on `b6b7b67`. No application code or test was changed.
+
+- **D4, D6: fixed.** Temporary browser script, isolated E2E runner, production
+  mode: dashboard, search and card page; Back from an in-app page (after a tab
+  return) and from the home page; revocation, sign-out in another tab and `/me`
+  503. All 18 cases ended on sign-in or "unverified", with no protected content
+  in any sampled frame or DOM change after Back. Three card cases first failed
+  only because my script allowed the wrong path for the expected 401; they
+  passed on rerun.
+- **D5: fixed.** Sign out and back in within one tab worked; a double click sent
+  one login request.
+- **T2: fixed** by review (submit disabled until hydration) and `cards-16`.
+  `cards-01` was not rerun here.
+- Review of the gate, shell, provider, forms and sign-out found no new defect.
+- `test:auth`, `dashboard`, `navigation`, `login`, `protected`, `cards`: 15, 12,
+  19, 21, 12, 34 passed, 0 skipped. `test:e2e -- --production --grep cards-1`:
+  7 passed (`cards-10` to `cards-16`).
+- `git diff`: committed tests have additions only; other changes under `scripts/`
+  and `tests/` are harness, README and reporter-pattern edits.
+
+Not verified: the full regression (builder's run relied on), a real tab switch or
+back/forward cache restore, a browser replaying an old payload, other browsers,
+phones, HTTPS, a screen reader.

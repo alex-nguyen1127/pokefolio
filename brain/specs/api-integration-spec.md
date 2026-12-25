@@ -1,7 +1,9 @@
 # API integration spec
 
-Status: rewritten for TCGdex and **approved by the user on 2026-12-25**. Applying
-the migration to the development database is not yet approved. Earlier versions, for pokemontcg.io and pokemontcgapi.com, are
+Status: rewritten for TCGdex and **approved by the user on 2026-12-25**. Later the
+same day the user also approved, and the coordinator completed, migration `0005`
+on the development database (after a backup) and linking the existing Charizard V
+(`brs-154`) to TCGdex `swsh9-154`. Part 1 is commit `b6b7b67`. Earlier versions, for pokemontcg.io and pokemontcgapi.com, are
 replaced. [[api-integration-build]] records why the last one was blocked.
 Related: [[index]], [[project-notes]], [[test-baseline]], [[app-runner-spec]].
 Branch: `feature/api-integration`.
@@ -191,6 +193,8 @@ Read the relevant guides in `node_modules/next/dist/docs/` first (see AGENTS.md)
   stays.
 - Images load directly from the provider's image host, without being copied by
   Next.js image optimization. Absent or failed images show a placeholder.
+- The card page shows this note with the prices (user decision): "Prices may not
+  cover 1st Edition or other special printings."
 - A short note names the data source and says the app is not affiliated with
   Nintendo or The Pokémon Company.
 

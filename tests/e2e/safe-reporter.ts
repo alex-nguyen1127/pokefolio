@@ -11,7 +11,7 @@ const safeStages = new Set([
 export default class SafeReporter implements Reporter {
   private counts = { passed: 0, failed: 0, skipped: 0 };
   onTestEnd(test: TestCase, result: TestResult) {
-    const id = test.title.match(/^auth-\d{2}/)?.[0] ?? "public browser smoke";
+    const id = test.title.match(/^(?:auth|cards)-\d{2}/)?.[0] ?? "public browser smoke";
     console.log(`E2E ${result.status}: ${id}`);
     if (result.status === "passed") this.counts.passed++;
     else if (result.status === "skipped") this.counts.skipped++;

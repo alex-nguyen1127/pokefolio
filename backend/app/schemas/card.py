@@ -23,6 +23,7 @@ class CardSearchResponse(BaseModel):
     has_more: bool
     stale: bool
     incomplete: bool
+    data_source: str
 
 
 class CardSetItem(BaseModel):

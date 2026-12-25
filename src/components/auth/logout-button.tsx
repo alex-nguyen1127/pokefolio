@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "./auth-provider";
 import { ApiError } from "../../lib/api/errors";
@@ -24,6 +24,14 @@ export function LogoutButton() {
   const locked = useRef(false);
   const mounted = useRef(false);
   const alert = useRef<HTMLParagraphElement>(null);
+  const done = useRef(false);
+  // Next keeps a left page. After a confirmed sign-out, unlock it for the next visit.
+  useLayoutEffect(() => () => {
+    if (!done.current) return;
+    done.current = false;
+    locked.current = false;
+    setPending(false);
+  }, []);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
@@ -46,6 +54,7 @@ export function LogoutButton() {
       await logout();
       confirmed = true;
       if (mounted.current) {
+        done.current = true;
         router.replace("/login");
         router.refresh();
       }
@@ -59,9 +68,10 @@ export function LogoutButton() {
       }
       setMessage(logoutMessage(error));
     } finally {
-      if (!confirmed) {
+      // A page left while waiting will not navigate, so unlock it too.
+      if (!confirmed || !mounted.current) {
         locked.current = false;
-        if (mounted.current) setPending(false);
+        setPending(false);
       }
     }
   }

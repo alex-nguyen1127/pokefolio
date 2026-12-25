@@ -9,6 +9,8 @@
     "lint": "eslint",
     "test:e2e": "backend/.venv/bin/python scripts/test_e2e.py",
     "test:navigation": "node scripts/test_navigation.mjs",
+    "test:cards": "node scripts/test_cards.mjs",
+    "test:protected": "node scripts/test_protected_pages.mjs",
     "test:dashboard": "node scripts/test_dashboard.mjs",
     "test:dashboard:integration": "backend/.venv/bin/python scripts/test_dashboard_page.py",
     "test:login:integration": "backend/.venv/bin/python scripts/test_login_page.py",
