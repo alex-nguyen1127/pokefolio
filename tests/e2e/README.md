@@ -1,0 +1,202 @@
+# Chromium authentication testing
+
+Run from the repository root:
+
+```sh
+npm ci
+# Only if the existing backend environment is absent:
+python3 -m venv backend/.venv
+backend/.venv/bin/python -m pip install -r backend/requirements-dev.txt
+npx playwright install chromium
+
+# Full suite: 16 authentication scenarios plus the public smoke test
+npm run test:e2e
+npm run test:e2e -- --production
+
+# Individual scenarios, always with isolated services
+npm run test:e2e -- --grep auth-12
+npm run test:e2e -- --production --grep auth-15
+npm run test:e2e -- --grep 'public pages'
+```
+
+Only Chromium is targeted. Linux may require `npx playwright install --with-deps
+chromium`, with administrator permission for OS packages. The managed runner
+rejects unrelated CLI options, including options enabling recordings. Direct
+Playwright invocation without its isolation manifest fails safely.
+
+## Scenarios and provenance
+
+| ID | Coverage | Backend/fault source |
+| --- | --- | --- |
+| smoke | Public navigation, rendered forms, visibility-toggle hydration, anonymous dashboard redirect | Real Next.js/FastAPI; no accounts |
+| auth-01 | Homepage → registration → login → dashboard, no registration session, HttpOnly cookie properties, storage, reload, shared tab and independent context | Real UI requests and real backend |
+| auth-02 | Invalid email/password, mismatch, no invalid submission, corrected registration | Client validation followed by real registration |
+| auth-03 | Duplicate registration, invalid login format, generic incorrect-credentials response, correction | Real 409/401 and successful login |
+| auth-04 | Registration/login pending states and duplicate prevention | Outgoing requests held deterministically, then continued to the real backend |
+| auth-05 | Rate-limit feedback, Retry-After and cooldown recovery | Real limiter with its unchanged quotas; controlled backend clock and browser clock |
+| auth-06 | UI logout, pending lock, cookie deletion, dashboard denial, old-token replay | Held outgoing request, then real 204 and real replay rejection |
+| auth-07 | Same-account independent sessions and other-user isolation after logout | Real backend sessions in independent browser contexts |
+| auth-08/09 | Expired and revoked sessions cannot authorize new requests | Guarded SQL fixture changes to synthetic sessions, then real backend validation |
+| auth-10 | Logout receives 401 for an already revoked session | Real backend 401 |
+| auth-11 | Back/Forward, reload and direct dashboard request after logout | Real browser history and real server checks; records pageshow.persisted |
+| auth-12 | Shared-context dashboard clears private content before tab activation after logout | Real BroadcastChannel, cookies, /me and server gates |
+| auth-13 | A → logout → B, shared-tab identity, independent-context A, no A reuse | Real UI and backend, keyed provider remounts |
+| auth-14 | Safe query return, external/protocol-relative/encoded targets, authenticated redirect | Existing safeReturnPath and real server/client redirects |
+| auth-15 | Verification outage, login/logout service errors and successful retry | Controlled 503s from the test-only ASGI harness; successful auth remains real |
+| auth-16 | Lost logout response after real revocation; safe error and 401 retry | route.fetch commits real logout, then route.abort blocks delivery |
+
+The pending gates fabricate no successful responses. The lost-response scenario
+is explicitly network interception, not a physical network outage. Playwright's
+route.fetch applies Set-Cookie to its API cookie jar even when delivery is aborted;
+the scenario restores the original synthetic cookie in memory to model a browser
+that did not receive deletion, and separately replays it in a fresh context.
+Both real /me checks must reject it. Tokens are never printed or exported.
+
+Browser console resource errors are allowed only for each scenario's explicitly
+expected API path/status (or its deliberate ERR_FAILED interception). Unexpected
+console errors, hydration warnings and uncaught exceptions still fail tests.
+Form alerts are scoped to the active form/account navigation: Next.js also has
+an accessibility route-announcer with role=alert. Route URLs and destination
+headings are awaited before using destination navigation; retained route DOM is
+not treated as active UI.
+
+## Database, service and browser isolation
+
+The Python runner owns two distinct ephemeral loopback ports, an isolated Next
+output directory and a new `pokefolio-proxy-e2e-*` temporary directory. A random,
+non-authentication health marker and live process checks prevent accepting a
+foreign service that wins a port race. Existing servers are never reused.
+
+`scripts/e2e_backend.py` reuses the guarded `backend/tests/proxy_backend.py`
+fixture. It refuses preexisting/out-of-scope databases, overrides every database
+dependency with its disposable SQLite engine, and forbids the development
+PostgreSQL factory. DATABASE_URL and POKEFOLIO_TEST_DATABASE_URL are explicitly
+empty. A read-only schema check and isolation manifest are required before the
+browser starts. No development database, migrations or backend auth code changes
+are involved.
+
+A SQLite-only insertion trigger gives synthetic user timestamps UTC offsets,
+matching PostgreSQL timestamptz serialization before real registration responses
+are validated. It does not fabricate users or responses or relax User validation.
+The session fixture changes only expiry/revocation of synthetic `e2e-*@example.com`
+accounts in that guarded file, and fails if no target sessions exist.
+
+Workers run serially with fresh browser contexts and no retries. Every test has
+unique synthetic accounts and a new rate-limiter generation. The real limiter
+class, quotas (3 registrations/5 logins per 60 seconds) and middleware remain
+intact. The rate-limit test first observes a real 429, then advances only its
+injected limiter clock and browser timers; no arbitrary sleeps or disabled limits.
+Controls live in a private, atomically replaced file, not an HTTP control endpoint.
+Only the test harness reads them. Fault controls reset between cases.
+
+The exact loopback frontend origin is trusted for CSRF. Cookie insecurity is
+allowed only through the backend's existing explicit development/loopback flags.
+Browser UI requests use native Origin/cookie behavior; API setup requests supply
+the trusted Origin as required by existing CSRF rules. SameSite=Lax, HttpOnly,
+Path=/, host-only domain and Secure=false are asserted for this local HTTP profile.
+This does not test production HTTPS Secure-cookie delivery.
+
+The runner strips inherited external-browser connection/context-reuse/debug
+options. No personal browser profile or real accounts are used. Each browser
+context starts with empty storage and is closed; cookies/passwords stay in memory
+or the browser's disposable context. No authentication state is saved for reuse.
+
+Timeouts: readiness 50 seconds per service; navigation 45 seconds; actions and
+assertions 15 seconds; each test 90 seconds; suite 840 seconds; Playwright child
+900 seconds; production build 180 seconds. Normal failures, timeouts, Ctrl+C and
+SIGTERM unwind owned processes and temporary resources and restore Next-generated
+TypeScript files. SIGKILL/host failure cannot guarantee cleanup. Do not run this
+and the other Next.js integration runners concurrently.
+
+## Development, production and safe diagnostics
+
+Default runs use **next dev**. `--production` builds into a new temporary directory
+and starts **next start**. Both use the isolated HTTP test backend, not a public
+production deployment or a production PostgreSQL service.
+
+Screenshots, video, traces, HTML/JSON/JUnit reports and saved storage state remain
+disabled. Playwright's automatic copy-prompt page snapshot is disabled. Auth tests
+redact error messages, stacks, causes and matcher context before automatic error
+context/report generation; failure counts/statuses are preserved. Raw subprocess
+logs are private and discarded. Reports expose only static case IDs, stages,
+fixed diagnostic vocabulary and non-sensitive observations. Output uses the
+owned temporary directory with preserveOutput=never and is deleted. Generated
+artifact directories are also ignored in Git as defense in depth.
+
+Inspect failures by static ID and last stage; rerun the scenario with --grep.
+Never enable recordings or log request bodies, cookies, storage state or entered
+credentials. Unexpected browser errors are not filtered merely to obtain a pass.
+The focused Node/jsdom tests mock Next APIs and Fetch; the live Python integration
+tests exercise HTTP/server rendering; this suite executes actual Chromium UI,
+hydration and navigation. Intercepted and injected cases are identified above.
+
+## Defects and regression fixes
+
+- Session transport was reachable in Next's development prerender validation,
+  which reported an unstable platform value. `await connection()` now explicitly
+  places the entire server session operation at request time, outside network
+  exception handling. The real workflow and a focused ordering test cover it.
+- Auth guards intentionally redirect or withhold child segments. Their pages and
+  group layouts declare `instant=false`: they do not promise instantaneous
+  rendering of those segments. This is the installed Next.js guide's explicit
+  blocking-route configuration, not disabled auth/CSRF checks, a console filter,
+  or skipped assertions. Suspense and no-store validation remain.
+- Hydrated dashboard tabs previously retained another tab's old authentication
+  snapshot. A data-free BroadcastChannel notification triggers fresh /me and
+  server validation, including in background tabs. The sender excludes itself;
+  subscriptions close on unmount/Strict Mode replay. Focus, visibility return and
+  persisted pageshow are additional event-driven fallbacks, with no polling.
+- A refreshed same-user server page could reuse a cached signed-out/error Context
+  because the provider key contained only identity. A new per-validation nonce
+  now remounts the protected provider even for the same identity. It is generated
+  after request-time validation, is not a token, and is never stored. Old-identity
+  children remain hidden while an identity change awaits its fresh server subtree.
+
+The protected provider stays page-scoped; no global provider, backend, database
+model, migration, API proxy or UI redesign was introduced.
+
+## History, cross-tab observations and limits
+
+Back/Forward, reload and direct protected access after logout are checked in real
+Chromium. These are distinct from HTTP caching and from Next's in-memory Router
+Cache; the backend independently rejects revoked sessions. A correct client
+navigation, or a cleared Context, is not proof that browser history/memory was
+erased. The history scenario reports whether pageshow.persisted was observed.
+No bfcache guarantees are inferred from ordinary SPA history traversal.
+
+Background-tab clearing is asserted **before** bringing that tab to the front.
+It is verified message-driven invalidation in hydrated same-origin tabs, not a
+claim of universal instantaneous cross-tab synchronization. Playwright's headless
+focus emulation did not emit the native focus transition in our probe. Returning
+to a tab is covered by tab activation plus invalidation; native OS window focus and actual persisted restoration need headed/browser-specific follow-up.
+Focus/persisted-pageshow handler logic also has focused jsdom regression tests.
+
+Without BroadcastChannel, missed notifications, externally expired/revoked
+sessions, suspended/pre-hydration tabs and public auth headers are rechecked on
+relevant lifecycle events or the next server/API request, not by polling. No
+background client snapshot grants authorization. Coverage remains Chromium on
+loopback HTTP and disposable SQLite: other browsers, HTTPS deployment behavior
+and PostgreSQL-specific concurrency are separate validation tasks.
+
+This execution environment requires explicit approval for process/port/browser
+startup; unapproved invocations can fail with Operation not permitted (errno 1).
+Earlier Turbopack port failures did not require an application workaround: the
+isolated production build/start harness succeeded with approved permissions.
+
+## Verified execution — Step 5.8B
+
+| Check | Final result |
+| --- | --- |
+| Chromium, development server | 17 passed, 0 failed, 0 skipped |
+| Chromium, production build/start | 17 passed, 0 failed, 0 skipped; isolated build succeeded |
+| Focused API/provider/session/registration/login/dashboard/navigation tests | 110 passed (103 existing plus 7 regressions) |
+| Live dashboard/logout integration | Passed |
+| Live login integration | Passed |
+| Live API proxy integration | Passed, including CSRF and production cookie-header checks |
+| ESLint / TypeScript / git diff --check | Passed |
+
+Both browser runs observed background private content clearing before activation.
+Neither observed `pageshow.persisted`; actual bfcache restoration is unverified.
+Owned E2E service groups exited and temporary databases, browser artifacts and
+Next output directories were removed. Production cookie-header integration checks
+are distinct from HTTPS browser-delivery coverage, which remains unverified.

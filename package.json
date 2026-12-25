@@ -7,6 +7,16 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "test:e2e": "backend/.venv/bin/python scripts/test_e2e.py",
+    "test:navigation": "node scripts/test_navigation.mjs",
+    "test:dashboard": "node scripts/test_dashboard.mjs",
+    "test:dashboard:integration": "backend/.venv/bin/python scripts/test_dashboard_page.py",
+    "test:login:integration": "backend/.venv/bin/python scripts/test_login_page.py",
+    "test:login": "node scripts/test_login_form.mjs",
+    "test:register": "node scripts/test_register_form.mjs",
+    "test:session": "node scripts/test_server_session.mjs",
+    "test:auth": "node scripts/test_auth_provider.mjs",
+    "test:api": "node scripts/test_api_client.mjs",
     "test:proxy": "backend/.venv/bin/python scripts/test_api_proxy.py"
   },
   "dependencies": {
@@ -15,12 +25,14 @@
     "react-dom": "19.3.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/turbopack": "^4",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
+    "jsdom": "^31.3.0",
     "tailwindcss": "^4",
     "typescript": "^5"
   }
