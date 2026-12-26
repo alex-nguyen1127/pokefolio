@@ -31,6 +31,18 @@ and see them on:
 All amounts are USD and are calculated by the server. The database needs
 migration `0006`. Run `npm run test:portfolio` for the page tests.
 
+## Analytics page
+
+`/dashboard/analytics` (the "Analytics" link) shows value against cost and profit
+over 1 month, 3 months, 1 year or all, allocation by set, card or rarity, best and
+worst holdings, and sales. Days follow the browser's time zone. The range, split
+and ranking are in the address, and each chart has a "Show as table" option.
+Charts use Recharts, which only this page downloads.
+
+Prices are saved while the app runs, so history starts when the app first saved
+one. It needs database migration `0007`. Run `npm run test:analytics` for the
+page tests.
+
 ## Local development
 
 Install frontend dependencies with `npm ci`. Set up the backend virtual
@@ -95,6 +107,7 @@ npm run lint
 npx tsc --noEmit
 npm run build
 npm run test:cards
+npm run test:analytics
 npm run test:proxy
 ```
 

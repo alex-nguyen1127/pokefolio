@@ -12,7 +12,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 
 from app.db.base import Base
-from tests.test_cards_migration import migration, run
+from tests.test_cards_migration import later_migrations, migration, run
 
 EARLIER = ("0001_create_cards_table.py", "0002_create_users_table.py",
            "0003_create_transactions_table.py", "0004_create_sessions_table.py",
@@ -43,8 +43,13 @@ def check_round_trip(test, connection):
     revision = migration("0006_add_transaction_printing_and_date.py")
     for _ in range(2):
         run(connection, revision.upgrade)
+        later = later_migrations("0006")  # The models describe the newest revision.
+        for each in later:
+            run(connection, each.upgrade)
         test.assertEqual(compare_metadata(MigrationContext.configure(connection),
                                           Base.metadata), [])
+        for each in reversed(later):
+            run(connection, each.downgrade)
         test.assertEqual(connection.execute(query).all(), before)
         printing, traded_on = connection.execute(text(
             "SELECT printing, traded_on FROM transactions")).one()

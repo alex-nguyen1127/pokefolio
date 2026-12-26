@@ -9,7 +9,7 @@ python3 -m venv backend/.venv
 backend/.venv/bin/python -m pip install -r backend/requirements-dev.txt
 npx playwright install chromium
 
-# Full suite: 16 authentication, 16 card and 12 portfolio scenarios plus the public smoke test
+# Full suite: 16 authentication, 16 card and 22 portfolio scenarios plus the public smoke test
 npm run test:e2e
 npm run test:e2e -- --production
 
@@ -91,6 +91,30 @@ created through the real API.
 | portfolio-10 | Revoked session on kept pages, Back and Forward | Guarded SQL fixture |
 | portfolio-11 | Keyboard form and delete; 360px without sideways scrolling | Real backend |
 | portfolio-12 | Cancel and Buy/Sell during a delayed save leave the form; one row saved per save | Save held by the spec, then the real backend |
+
+### Analytics page (`analytics.spec.ts`)
+
+Run with `--grep 'portfolio-(1[3-9]|2)'`. These run first, and price only `Testmon 01`
+and `04`, which later portfolio scenarios price anyway. Only one day of prices can
+exist in a run; longer histories are covered by the backend and Node tests.
+
+| ID | Coverage | Backend/fault source |
+| --- | --- | --- |
+| portfolio-13 | Totals and today's row equal the dashboard, time zone sent, allocation, ranking, sales | Real backend, browser zone Pacific/Kiritimati |
+| portfolio-14 | Range, split and ranking through reload, Back and sign-in | Real backend |
+| portfolio-15 | Nothing owned, no saved price, refresh, one day, failed load and retry | 503 supplied by the spec |
+| portfolio-16 | A trade and a delete show at once, also after Back | Real backend |
+| portfolio-17 | Signed out, revoked and another user's session | Real session gates, guarded SQL fixture |
+| portfolio-18 | Chart tooltips by keyboard and touch, tables, 360px | Real backend |
+| portfolio-19 | Only the analytics page downloads Recharts | Real Next server |
+| portfolio-20 | An open touch tooltip is hidden while the session is rechecked, and stays closed | Recheck held by the spec, then the real backend |
+| portfolio-21 | Mouse and keyboard tooltips close for a session check and stay closed | Recheck held by the spec, then the real backend |
+| portfolio-22 | Hidden tab, pagehide, Back, outage and revocation paint no tooltip or self-visible element | Events dispatched by the spec; guarded SQL fixture |
+| portfolio-23 | Dashboard, cards, history and analytics send no page or session request while left alone | Three quiet seconds each; `reload.spec.ts` |
+
+A test leaving a page right after Back must first wait for that page's requests.
+Clicking a link while Next's router is still restoring the Back can make it ignore
+the next Back. This also happens on the History page without the analytics work.
 
 The pending gates fabricate no successful responses. The lost-response scenario
 is explicitly network interception, not a physical network outage. Playwright's

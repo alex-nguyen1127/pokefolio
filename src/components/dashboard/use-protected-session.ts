@@ -15,10 +15,12 @@ function cover(element: HTMLElement | null) {
   if (!element) return;
   element.style.visibility = "hidden";
   element.setAttribute("inert", "");
+  element.setAttribute("data-session-covered", "");
 }
 function uncover(element: HTMLElement | null) {
   element?.style.removeProperty("visibility");
   element?.removeAttribute("inert");
+  element?.removeAttribute("data-session-covered");
 }
 
 /**

@@ -230,6 +230,35 @@ list above, whose order and paging are unchanged.
   last (remembered in the backend process only). Saved prices survive failures.
   `remaining` counts due cards not attempted.
 
+## Analytics (local development only)
+
+These need migration `0007` and a session for `{user_id}` (`401` signed out,
+`403` for another user's path). Responses are `no-store`.
+
+`GET /users/{id}/analytics/performance?range=&tz=`: `range` is `1m`, `3m`, `1y`
+or `all`; `tz` is an IANA time zone name. Both are required; unknown values are
+`422`. Returns `first_price_date` (may be null) and `points`, oldest first, each
+with `date`, `total_cost`, `priced_cost`, `realized_profit`, `value` and
+`total_profit` (both null when nothing owned is priced), `unpriced_count` and
+`estimated`. Points start no earlier than the first trade. The last is today in
+`tz` and uses current prices and every transaction, so it equals the dashboard.
+Ranges are calendar months. `all` is weekly past two years.
+
+`GET /users/{id}/analytics/breakdown`: `owned_count`; `totals` (the dashboard's,
+plus `total_cost` and `total_profit`); `allocation` with `set`, `card` and
+`rarity` lists of `id`, `name`, `set_name`, `card_number`, `value`,
+`percentage`; `best` and `worst`, each with `by_percentage` and `by_amount`
+(up to 5 holdings); and `sales`. The "Other" group has a null `id`.
+
+### Price history and the daily check
+
+Every successful price check adds one row per printing to `card_price_history`.
+With `POKEFOLIO_DAILY_PRICES=true` (set by `npm run app:start`, otherwise off),
+the backend also checks owned cards not yet checked that UTC day: first 10
+seconds after starting, then hourly, one card at a time, pausing after every 5
+and using at most half of `CARD_API_CALLS_PER_MINUTE`. Days when the backend is
+not running have no price.
+
 ## Card search and prices (local development only)
 
 All four endpoints need a session cookie and return `401` without one, before

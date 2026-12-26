@@ -259,6 +259,44 @@ def test_prerequisites():
     print("PASS: missing prerequisites, stopped Docker and a failed database give clear nonzero exits")
 
 
+def test_development_cache():
+    with sandbox() as box:
+        cache, build = box.directory / ".next/dev", box.directory / ".next/server"
+        box.config.caches = [str(cache)]
+
+        def fill():
+            for directory in (cache, build):
+                directory.mkdir(parents=True, exist_ok=True)
+                (directory / "old").write_text("old")
+
+        check(box.run("start")[0] == 0 and box.run("stop")[0] == 0, "Start failed without a cache")
+        fill()
+        check(box.run("start")[0] == 0 and not cache.exists(), "Start kept the development cache")
+        check((build / "old").exists(), "Start removed more than the development cache")
+        fill()
+        check(box.run("start")[0] == 0 and (cache / "old").exists(), "A running app lost its cache")
+        check(box.run("stop")[0] == 0 and (cache / "old").exists(), "Stop removed the cache")
+    with sandbox() as box:
+        cache = box.directory / ".next/dev"
+        box.config.caches = [str(cache)]
+        cache.mkdir(parents=True)
+        box.config.alembic_current = python("print('0003')")
+        check(box.run("start")[0] == 3 and cache.exists(), "Cache removed although nothing was started")
+    for linked in (".next/dev", ".next"):
+        with sandbox() as box, tempfile.TemporaryDirectory(prefix="pokefolio-elsewhere-") as elsewhere:
+            (Path(elsewhere) / "dev").mkdir()
+            (Path(elsewhere) / "dev/keep").write_text("keep")
+            link = box.directory / linked
+            link.parent.mkdir(exist_ok=True)
+            link.symlink_to(Path(elsewhere) / "dev" if linked == ".next/dev" else elsewhere)
+            box.config.caches = [str(box.directory / ".next/dev")]
+            code, output = box.run("start")
+            check(code == 1 and "left alone" in output and not box.recorded(), "Linked cache was not refused")
+            check((Path(elsewhere) / "dev/keep").exists(), "Files outside the project were removed")
+    check(app_runner.default_config().caches == [str(ROOT / ".next/dev")], "Unexpected directory would be removed")
+    print("PASS: each start removes only the development cache; links and running apps are left alone")
+
+
 def test_failed_startup():
     for failing in ("backend", "frontend"):
         for mode, message in (("fail", "exited during startup"), ("hang", "timed out"), ("unhealthy", "timed out")):
@@ -313,6 +351,7 @@ def main():
     test_busy_ports()
     test_migrations()
     test_prerequisites()
+    test_development_cache()
     test_failed_startup()
     test_interrupted_startup()
     print("PASS: app runner checks complete; stand-in processes and temporary state removed")

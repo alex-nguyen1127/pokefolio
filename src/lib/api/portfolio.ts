@@ -31,6 +31,31 @@ export type NewTransaction = {
   traded_on: string; printing?: string;
 };
 
+export type PerformancePoint = {
+  date: string; total_cost: string; priced_cost: string; realized_profit: string; value: string | null;
+  total_profit: string | null; unpriced_count: number; estimated: boolean;
+};
+export type Performance = { first_price_date: string | null; points: PerformancePoint[] };
+export type AllocationGroup = {
+  id: string | null; name: string; set_name: string | null; card_number: string | null;
+  value: string; percentage: string;
+};
+type HoldingFields = {
+  card_id: string; card_name: string; card_number: string; set_name: string; image_url: string | null;
+  printing: string | null;
+};
+export type RankedHolding = HoldingFields & {
+  quantity: number; cost: string; value: string; unrealized_profit: string; return_percentage: string | null;
+};
+export type Ranking = { by_percentage: RankedHolding[]; by_amount: RankedHolding[] };
+export type Sale = HoldingFields & { quantity_sold: number; quantity_owned: number; realized_profit: string };
+export type Breakdown = {
+  owned_count: number;
+  totals: Portfolio["totals"] & { total_cost: string; total_profit: string | null };
+  allocation: { set: AllocationGroup[]; card: AllocationGroup[]; rarity: AllocationGroup[] };
+  best: Ranking; worst: Ranking; sales: Sale[];
+};
+
 type Check = (value: unknown) => boolean;
 const text: Check = value => typeof value === "string";
 const count: Check = value => Number.isSafeInteger(value) && (value as number) >= 0;
@@ -67,6 +92,34 @@ const history = shape({ transactions: list(transaction), total: count, limit: co
 const refreshed = shape({ updated: count, failed: count, remaining: count });
 const saved = shape({ id: text });
 
+const calendarDay: Check = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+const performance = shape({
+  first_price_date: optional(calendarDay),
+  points: list(shape({
+    date: calendarDay, total_cost: amount, priced_cost: amount, realized_profit: amount, value: optional(amount),
+    total_profit: optional(amount), unpriced_count: count, estimated: value => typeof value === "boolean",
+  })),
+});
+const groups = list(shape({
+  id: optional(text), name: text, set_name: optional(text), card_number: optional(text), value: amount, percentage: amount,
+}));
+const ranked = list(shape({
+  ...cardFields, printing: optional(text), quantity: count, cost: amount, value: amount,
+  unrealized_profit: amount, return_percentage: optional(amount),
+}));
+const ranking = shape({ by_percentage: ranked, by_amount: ranked });
+const breakdown = shape({
+  owned_count: count,
+  totals: shape({
+    value: optional(amount), priced_cost: amount, unrealized_profit: optional(amount), realized_profit: amount,
+    unpriced_count: count, unpriced_cost: amount, total_cost: amount, total_profit: optional(amount),
+  }),
+  allocation: shape({ set: groups, card: groups, rarity: groups }), best: ranking, worst: ranking,
+  sales: list(shape({
+    ...cardFields, printing: optional(text), quantity_sold: count, quantity_owned: count, realized_profit: amount,
+  })),
+});
+
 type Options = Pick<RequestOptions, "signal" | "timeoutMs">;
 const base = (userId: string) => `/api/users/${encodeURIComponent(userId)}`;
 
@@ -89,6 +142,15 @@ export function getHistory(userId: string, query: string, options: Options = {})
 
 export function getCardHolding(userId: string, cardId: string, options: Options = {}) {
   return send<CardHolding>(`${base(userId)}/portfolio/${encodeURIComponent(cardId)}`, 200, holding, options);
+}
+
+/** ``query`` comes from performanceQuery(). */
+export function getPerformance(userId: string, query: string, options: Options = {}) {
+  return send<Performance>(`${base(userId)}/analytics/performance?${query}`, 200, performance, options);
+}
+
+export function getBreakdown(userId: string, options: Options = {}) {
+  return send<Breakdown>(`${base(userId)}/analytics/breakdown`, 200, breakdown, options);
 }
 
 export function refreshPrices(userId: string, options: Options = {}) {

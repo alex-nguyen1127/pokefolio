@@ -13,6 +13,8 @@ PokéFolio tracks a Pokémon card portfolio.
 - **Frontend:** Next.js 16 App Router, React 19, Tailwind 4 (`src/`). It has a
   landing page, register, login, logout, a protected dashboard shell, a card
   search page (`/dashboard/cards`) and a card page (`/dashboard/cards/[id]`).
+  `/dashboard/analytics`, also in the `(portfolio)` group, draws its line charts
+  with Recharts, loaded only there. See [[portfolio-analytics-build]].
   The dashboard shows the portfolio; `/dashboard/holdings/[cardId]` and
   `/dashboard/transactions` (history) are in the `(portfolio)` route group, and
   the card page has Buy and Sell. `src/proxy.ts` passes the dashboard's query to
@@ -31,12 +33,17 @@ PokéFolio tracks a Pokémon card portfolio.
     `/portfolio/refresh-prices` (POST), owner only. See
     [[portfolio-dashboard-build]]
   - `/cards`, `/cards/sets`, `/cards/filters`, `/cards/{id}` (GET), signed in only
+  - `/users/{id}/analytics/performance` and `/analytics/breakdown` (GET), owner
+    only. See [[portfolio-analytics-build]]
+- **Price history:** every successful price check adds to `card_price_history`.
+  A daily check of owned cards runs only with `POKEFOLIO_DAILY_PRICES=true`,
+  which `npm run app:start` sets.
 - **Card data:** an external API behind a replaceable adapter (TCGdex by
   default), cached and saved on demand. See [[card-provider-guide]].
 - **Database:** PostgreSQL 17 from `compose.yaml`, on `127.0.0.1:5432`. Alembic
   migrations 0001-0004 create cards, users, transactions and sessions; 0005 adds
   card details, sets, external IDs, prices and the card cache; 0006 adds each
-  transaction's printing and trade date.
+  transaction's printing and trade date, and 0007 adds price history.
 - **Security rules:** hashed session tokens in an HttpOnly cookie, a trusted
   Origin required on unsafe methods, 5 logins and 3 registrations per minute.
 
@@ -73,7 +80,10 @@ npm run app:stop      # stops the backend and frontend; the database keeps runni
 
 The servers keep running after the command exits. State and private logs are in
 `.app-runner/`. Start never applies migrations: exit code 3 means they are
-pending and the user must approve step 2 below. Stop the app before
+pending and the user must approve step 2 below. Each start deletes `.next/dev`,
+the generated development cache, because a damaged one made signed-in pages
+reload forever on 2026-12-26 (cause unknown). When running by hand, delete it
+yourself if that happens. Stop the app before
 `npm run test:proxy`, which needs port 3000. See [[app-runner-spec]].
 
 To run it by hand instead:
@@ -101,7 +111,7 @@ Run from the repository root unless noted. Counts are test functions in the sour
 | Suite | Command | Covers |
 | --- | --- | --- |
 | App runner | `npm run test:runner` | Stand-in servers and commands; no database |
-| Backend | `cd backend && .venv/bin/python -m unittest discover -s tests -v` | 216 tests, 11 of them PostgreSQL |
+| Backend | `cd backend && .venv/bin/python -m unittest discover -s tests -v` | 271 tests, 14 of them PostgreSQL |
 | API client | `npm run test:api` | 10 tests |
 | Auth provider | `npm run test:auth` | 15 tests |
 | Server session | `npm run test:session` | 16 tests |
@@ -111,11 +121,12 @@ Run from the repository root unless noted. Counts are test functions in the sour
 | Navigation | `npm run test:navigation` | 19 tests |
 | Card pages | `npm run test:cards` | 34 tests |
 | Portfolio pages | `npm run test:portfolio` | 26 tests |
+| Analytics page | `npm run test:analytics` | 20 tests |
 | Protected pages | `npm run test:protected` | 12 tests |
 | Proxy integration | `npm run test:proxy` | Live Next.js and FastAPI; port 3000 must be free |
 | Login integration | `npm run test:login:integration` | Live services |
 | Dashboard integration | `npm run test:dashboard:integration` | Live services |
-| Browser E2E | `npm run test:e2e` | 45 Chromium scenarios on `next dev` |
+| Browser E2E | `npm run test:e2e` | 56 Chromium scenarios on `next dev` |
 | Browser E2E, production build | `npm run test:e2e -- --production` | Same scenarios on `next build` and `next start` |
 
 Static checks: `npm run lint`, `npx tsc --noEmit`, `npm run build`.
@@ -125,14 +136,17 @@ Run the three integration runners and E2E one at a time. They temporarily modify
 
 ### PostgreSQL tests
 
-Eleven tests use real PostgreSQL: `test_transactions_postgres.py`,
+Fourteen tests use real PostgreSQL: `test_transactions_postgres.py`,
 `test_registration_postgres.py`, `test_cards_postgres.py`,
 `PostgreSQLCardMigrationTests` in `test_cards_migration.py`,
 `PostgreSQLCurrentUserTests` in `test_current_user.py`, two in
 `PostgreSQLCardEndpointTests` (`test_cards_acceptance.py`) and two in
 `PostgreSQLCacheWriteTests` (`test_cards_cache.py`), plus one each in
-`test_portfolio_migration.py` and `test_portfolio_postgres.py`.
+`test_portfolio_migration.py`, `test_portfolio_postgres.py` and
+`test_analytics_postgres.py`, and two in `test_analytics_migration.py`.
 
+- Run alone, `test_analytics_postgres.py` is skipped unless the variable is
+  already set: it loads `.env` only when another module imports `app.db.session`.
 - `backend/README.md` calls them opt-in, but importing `app.db.session` loads the
   root `.env`. `POKEFOLIO_TEST_DATABASE_URL` is set there, so plain test
   discovery should run them.

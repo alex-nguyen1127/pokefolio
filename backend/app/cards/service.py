@@ -277,10 +277,23 @@ class CardService:
 
     # Card details
 
-    def _is_current(self, card_id: str) -> bool:
+    def _is_current(self, card_id: str, since: datetime | None = None) -> bool:
+        """Checked within ``CARD_TTL``, or at or after ``since`` when one is given."""
         with self.session.begin():
             checked = storage.utc(self.session.get(Card, card_id).checked_at)
-        return checked is not None and self.clock() - checked < CARD_TTL
+        if checked is None:
+            return False
+        return checked >= since if since else self.clock() - checked < CARD_TTL
+
+    def refresh_due(self, card_id: str, external_id: str, since: datetime) -> None:
+        """Refresh a linked card not checked since ``since``, however recently that was.
+
+        Raises ``ProviderError`` when the card could not be refreshed.
+        """
+        if not self._is_current(card_id, since):
+            self.flights.run(
+                (self.key, "card", card_id),
+                lambda: self._refresh(card_id, external_id, since), self.deadline.remaining())
 
     def card(self, card_id: str) -> dict:
         # Set when the provider could not be asked, which says nothing about this card.
@@ -303,8 +316,8 @@ class CardService:
                 stale = True
         return self._detail(card_id, stale)
 
-    def _refresh(self, card_id: str, external_id: str) -> None:
-        if self._is_current(card_id):
+    def _refresh(self, card_id: str, external_id: str, since: datetime | None = None) -> None:
+        if self._is_current(card_id, since):
             return
         # Remember a missing card for a day instead of asking again on every open.
         missing = self._read(f"missing:{card_id}")
