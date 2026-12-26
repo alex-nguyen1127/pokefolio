@@ -1,11 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef } from "react";
+import { useContext, useEffect, useRef } from "react";
 import { getCard, type CardDetail, type CardPrice } from "../../lib/api/cards";
 import { isCardId } from "../../lib/cards/search";
 import { CardImage } from "./card-image";
-import { cardErrorMessage, useCardRequest, useSignInRedirect } from "./use-card-request";
+import { CardActionsContext, cardErrorMessage, useCardRequest, useSignInRedirect } from "./use-card-request";
 import { NOT_AFFILIATED, errorClass, eyebrowClass, linkClass, warningClass } from "./styles";
 
 const PRICE_FIELDS = [["market", "Market"], ["low", "Low"], ["mid", "Mid"], ["high", "High"]] as const;
@@ -50,7 +50,8 @@ function Price({ price, dataSource }: { price: CardPrice; dataSource: string | n
   );
 }
 
-function Card({ card }: { card: CardDetail }) {
+function Card({ card, returnTo }: { card: CardDetail; returnTo: string }) {
+  const actions = useContext(CardActionsContext);
   const facts = [
     ["Set", card.set_name], ["Number", card.number], ["Rarity", card.rarity],
     ["Card type", card.card_type], ["Pokémon types", card.types.join(", ")],
@@ -61,6 +62,7 @@ function Card({ card }: { card: CardDetail }) {
       <p className={eyebrowClass}>CARD DETAILS</p>
       <h1 className="mt-3 break-words text-3xl font-semibold tracking-tight sm:text-4xl">{card.name}</h1>
       {card.stale && <p role="status" className={`mt-5 ${warningClass}`}>This card’s details and prices may be out of date.</p>}
+      {actions?.({ cardId: card.id, cardName: card.name, returnTo })}
       <div className="mt-7 grid gap-8 md:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
         <div className="mx-auto w-full max-w-xs">
           <CardImage url={card.image_large_url ?? card.image_url} alt={`Card image: ${card.name}`} eager />
@@ -135,7 +137,7 @@ export function CardDetailView({ id, backPath, selfPath }: { id: string; backPat
             <Link href={`/login?${new URLSearchParams({ next: selfPath })}`} prefetch={false} className={linkClass}>Sign in</Link> :
             <button type="button" onClick={retry} className={`mt-2 ${linkClass}`}>Try again</button>}
         </div>
-      ) : request.data ? <Card card={request.data} /> : null}
+      ) : request.data ? <Card card={request.data} returnTo={selfPath} /> : null}
       </div>
     </>
   );

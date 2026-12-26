@@ -1,12 +1,29 @@
 """Calculate current holdings from a user's card transactions."""
 
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import ROUND_HALF_UP, Context, Decimal, localcontext
 from typing import TypedDict
 from uuid import UUID
 
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from app.models import Transaction
+from app.cards.service import CARD_TTL, CardService, normalize_text
+from app.cards.storage import utc
+from app.models import Card, CardExternalId, CardPriceRecord, Transaction
+
+PAGE_SIZE = 24
+REFRESH_LIMIT = 20
+# Far more digits than any realistic total needs, so nothing is rounded early.
+PRECISION = Context(prec=60)
+ZERO = Decimal(0)
+CURRENCY = "USD"
+
+
+class CardNotHeldError(Exception):
+    pass
 
 
 class Holding(TypedDict):
@@ -34,3 +51,281 @@ def get_user_holdings(session: Session, user_id: UUID) -> list[Holding]:
         {"card_id": row.card_id, "quantity_owned": row.quantity_owned}
         for row in session.execute(statement)
     ]
+
+
+# Replaying transactions
+
+
+def replay_order(item: Transaction) -> tuple:
+    """Trade date, then entry order; BUY first and then ID only break exact ties."""
+    return item.traded_on, utc(item.created_at), item.type != "BUY", item.id
+
+
+def never_negative(transactions: Iterable[Transaction]) -> bool:
+    """Whether one card and printing never has more copies sold than owned."""
+    quantity = 0
+    for item in sorted(transactions, key=replay_order):
+        quantity += item.quantity if item.type == "BUY" else -item.quantity
+        if quantity < 0:
+            return False
+    return True
+
+
+@dataclass(frozen=True)
+class Position:
+    """Unrounded numbers for one card and printing, using average cost."""
+
+    quantity: int
+    cost: Decimal
+    realized: Decimal
+
+
+def position(transactions: Iterable[Transaction]) -> Position:
+    with localcontext(PRECISION):
+        quantity, cost, realized = 0, ZERO, ZERO
+        for item in sorted(transactions, key=replay_order):
+            if item.type == "BUY":
+                quantity += item.quantity
+                cost += item.quantity * item.price_per_unit
+            else:
+                removed = cost * item.quantity / quantity
+                realized += item.quantity * item.price_per_unit - removed
+                quantity -= item.quantity
+                cost = cost - removed if quantity else ZERO
+        return Position(quantity, cost, realized)
+
+
+def money(value: Decimal | None) -> Decimal | None:
+    """Round to cents for output only."""
+    if value is None:
+        return None
+    with localcontext(PRECISION):
+        # First drop division noise, so that an exact half cent still rounds up.
+        exact = value.quantize(Decimal("1e-20"), ROUND_HALF_UP)
+        return exact.quantize(Decimal("0.01"), ROUND_HALF_UP) + ZERO  # No "-0.00".
+
+
+# Views
+
+
+def card_fields(card: Card) -> dict:
+    return {
+        "card_id": card.id, "card_name": card.name, "card_number": card.card_number,
+        "set_id": card.set_id, "set_name": card.set_name, "image_url": card.image_url,
+    }
+
+
+def history_item(item: Transaction, card: Card) -> dict:
+    return {
+        "id": item.id, "user_id": item.user_id, "card_id": item.card_id, "type": item.type,
+        "quantity": item.quantity, "price_per_unit": item.price_per_unit,
+        "transacted_at": item.transacted_at, "created_at": item.created_at,
+        "printing": item.printing, "traded_on": item.traded_on,
+        "card_name": card.name, "set_name": card.set_name,
+        "card_number": card.card_number, "image_url": card.image_url,
+    }
+
+
+HISTORY_ORDER = (
+    Transaction.traded_on.desc(), Transaction.created_at.desc(), Transaction.id.desc(),
+)
+
+
+def _positions(session: Session, user_id: UUID, card_id: str | None = None) -> list[dict]:
+    """Every card and printing the user has traded, unrounded. Always two queries."""
+    owned = [Transaction.user_id == user_id]
+    if card_id is not None:
+        owned.append(Transaction.card_id == card_id)
+    rows = session.execute(
+        select(Transaction, Card).join(Card, Card.id == Transaction.card_id)
+        .where(*owned).order_by(*HISTORY_ORDER)
+    ).all()
+    prices: dict[tuple[str, str], CardPriceRecord] = {}
+    for price in session.scalars(
+        select(CardPriceRecord)
+        .where(CardPriceRecord.card_id.in_(select(Transaction.card_id).where(*owned)),
+               CardPriceRecord.currency == CURRENCY,
+               CardPriceRecord.market.is_not(None))
+        .order_by(CardPriceRecord.source)
+    ):
+        prices.setdefault((price.card_id, price.printing), price)
+
+    groups: dict[tuple[str, str | None], list] = {}
+    for item, card in rows:
+        groups.setdefault((item.card_id, item.printing), []).append((item, card))
+
+    result = []
+    with localcontext(PRECISION):
+        for (held_card, printing), pairs in groups.items():
+            card = pairs[0][1]
+            numbers = position(item for item, _ in pairs)
+            price = prices.get((held_card, printing))
+            if not numbers.quantity:
+                value = unrealized = ZERO
+            elif price is None:
+                value = unrealized = None
+            else:
+                value = numbers.quantity * price.market
+                unrealized = value - numbers.cost
+            result.append(card_fields(card) | {
+                "printing": printing, "quantity": numbers.quantity,
+                "average_cost": numbers.cost / numbers.quantity if numbers.quantity else None,
+                "cost": numbers.cost, "realized_profit": numbers.realized,
+                "market_price": price.market if price else None,
+                "value": value, "unrealized_profit": unrealized,
+                "price_updated_at": utc(price.updated_at) if price else None,
+                "last_checked_at": utc(card.checked_at),
+                "last_traded_on": max(item.traded_on for item, _ in pairs),
+                "transactions": [history_item(item, card) for item, card in pairs],
+            })
+    return result
+
+
+MONEY_FIELDS = ("average_cost", "cost", "realized_profit", "market_price", "value",
+                "unrealized_profit")
+
+
+def _rounded(held: dict) -> dict:
+    result = held | {field: money(held[field]) for field in MONEY_FIELDS}
+    if result["unrealized_profit"] is not None and held["quantity"]:
+        # From the rounded amounts, so that value - cost matches on the page.
+        result["unrealized_profit"] = result["value"] - result["cost"]
+    return result
+
+
+def _set_key(held: dict) -> str:
+    """Cards saved before sets had IDs are filtered by their set name."""
+    return held["set_id"] or "name:" + held["set_name"]
+
+
+def _fold(text: str) -> str:
+    return text.lower().replace("’", "'").replace("é", "e")
+
+
+SORTS = {
+    "value": lambda held: held["value"],
+    "profit": lambda held: held["unrealized_profit"],
+    "name": lambda held: held["card_name"].casefold(),
+    "quantity": lambda held: held["quantity"],
+    "date": lambda held: held["last_traded_on"],
+}
+
+
+def get_portfolio(
+    session: Session, user_id: UUID, *, q: str | None, set_id: str | None,
+    sort: str, order: str, page: int,
+) -> dict:
+    # Totals add up these rounded amounts, so they match the holdings shown.
+    everything = [_rounded(item) for item in _positions(session, user_id)]
+    held = [item for item in everything if item["quantity"]]
+    priced = [item for item in held if item["value"] is not None]
+    unpriced = [item for item in held if item["value"] is None]
+    with localcontext(PRECISION):
+        def total(items: list[dict], field: str) -> Decimal:
+            return sum((item[field] for item in items), ZERO)
+
+        nothing_priced = held and not priced
+        totals = {
+            "value": None if nothing_priced else money(total(priced, "value")),
+            "priced_cost": money(total(priced, "cost")),
+            "unrealized_profit":
+                None if nothing_priced else money(total(priced, "unrealized_profit")),
+            "realized_profit": money(total(everything, "realized_profit")),
+            "unpriced_count": len(unpriced),
+            "unpriced_cost": money(total(unpriced, "cost")),
+        }
+
+    needle = _fold(normalize_text(q) or "")
+    matches = [
+        item for item in held
+        if (not set_id or _set_key(item) == set_id)
+        and any(needle in _fold(item[field])
+                for field in ("card_name", "set_name", "card_number"))
+    ]
+    # Sorting is stable, so this decides ties in either direction.
+    matches.sort(key=lambda item: (
+        item["card_name"].casefold(), item["card_id"], item["printing"] or ""))
+    key = SORTS[sort]
+    known = [item for item in matches if key(item) is not None]
+    known.sort(key=key, reverse=order == "desc")
+    matches = known + [item for item in matches if key(item) is None]
+
+    sets = {_set_key(item): item["set_name"] for item in held}
+    return {
+        "totals": totals,
+        "holdings": matches[(page - 1) * PAGE_SIZE:page * PAGE_SIZE],
+        "page": page, "page_size": PAGE_SIZE, "total": len(matches), "owned_count": len(held),
+        "sets": [{"id": key, "name": name} for key, name in
+                 sorted(sets.items(), key=lambda pair: (pair[1].casefold(), pair[0]))],
+    }
+
+
+def known_printings(session: Session, user_id: UUID, card_id: str) -> set[str]:
+    """Printings with a saved price, plus any the user has already recorded."""
+    priced = session.scalars(select(CardPriceRecord.printing).where(
+        CardPriceRecord.card_id == card_id, CardPriceRecord.currency == CURRENCY))
+    recorded = session.scalars(select(Transaction.printing).where(
+        Transaction.user_id == user_id, Transaction.card_id == card_id,
+        Transaction.printing.is_not(None)))
+    return set(priced) | set(recorded)
+
+
+def get_card_holding(session: Session, user_id: UUID, card_id: str) -> dict:
+    positions = _positions(session, user_id, card_id)
+    if not positions:
+        raise CardNotHeldError
+    positions.sort(key=lambda item: (item["printing"] is None, item["printing"] or ""))
+    fields = ("card_id", "card_name", "card_number", "set_id", "set_name", "image_url",
+              "last_checked_at")
+    return {field: positions[0][field] for field in fields} | {
+        "known_printings": sorted(known_printings(session, user_id, card_id)),
+        "holdings": [_rounded(item) for item in positions],
+    }
+
+
+def refresh_prices(
+    service: CardService, user_id: UUID, failures: dict[tuple[str, str], datetime]
+) -> dict:
+    """Refresh the owned cards checked longest ago, within one request's time budget.
+
+    Cards not linked to the current provider cannot be refreshed and are left out.
+    Cards that failed in the last 24 hours go behind the others, longest ago
+    first, so that they cannot keep filling every place.
+    No database transaction is open while the card service contacts the provider.
+    """
+    session = service.session
+    with session.begin():
+        owned = [held["card_id"] for held in get_user_holdings(session, user_id)]
+        cards = session.execute(
+            select(Card.id, Card.checked_at)
+            .join(CardExternalId, CardExternalId.card_id == Card.id)
+            .where(CardExternalId.provider == service.key, Card.id.in_(owned))
+        ).all()
+    cutoff = service.clock() - CARD_TTL
+
+    def turn(pair: tuple[datetime | None, str]) -> tuple:
+        checked, card_id = pair
+        failed_at = failures.get((service.key, card_id))
+        recent = failed_at is not None and failed_at > cutoff
+        return (recent, failed_at if recent else cutoff,
+                checked is not None, checked or cutoff, card_id)
+
+    due = sorted(
+        ((utc(checked), card_id) for card_id, checked in cards
+         if checked is None or utc(checked) <= cutoff),
+        key=turn,
+    )
+    updated = failed = 0
+    for _, card_id in due[:REFRESH_LIMIT]:
+        if service.deadline.remaining() <= 0:
+            break
+        stale = service.card(card_id)["stale"]
+        if service.busy:
+            break  # Paused or rate limited: the rest stay due and are not failures.
+        if stale:
+            failures[service.key, card_id] = service.clock()
+            failed += 1
+        else:
+            failures.pop((service.key, card_id), None)
+            updated += 1
+    return {"updated": updated, "failed": failed, "remaining": len(due) - updated - failed}

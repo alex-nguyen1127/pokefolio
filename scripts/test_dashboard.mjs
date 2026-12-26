@@ -21,6 +21,9 @@ for (const file of ['lib/auth/events.ts', 'components/auth/logout-button.tsx', '
   'components/auth/login-form.tsx', 'components/auth/login-session.tsx', 'components/auth/login-service-error.tsx', 'app/(auth)/login/page.tsx', 'lib/auth/protected.ts',
   'components/dashboard/use-protected-session.ts', 'components/dashboard/dashboard-shell.tsx', 'components/dashboard/dashboard-loading.tsx', 'components/dashboard/session-error.tsx',
   'components/dashboard/authenticated-dashboard.tsx', 'components/dashboard/protected-layout-session.tsx',
+  'components/portfolio/dashboard-portfolio.tsx', 'components/portfolio/shared.tsx', 'components/portfolio/use-portfolio-request.ts',
+  'components/cards/card-image.tsx', 'components/cards/use-card-request.ts', 'components/cards/styles.ts', 'lib/api/portfolio.ts',
+  'lib/portfolio/view.ts', 'lib/portfolio/format.ts', 'lib/cards/image.ts',
   'app/(protected)/layout.tsx', 'app/(protected)/error.tsx', 'app/(protected)/dashboard/page.tsx', 'app/(protected)/dashboard/loading.tsx']) {
   const source = await readFile(`src/${file}`, 'utf8');
   const output = ts.transpileModule(source, { compilerOptions: {
@@ -32,6 +35,7 @@ for (const file of ['lib/auth/events.ts', 'components/auth/logout-button.tsx', '
 }
 await writeFile(join(directory, 'navigation.js'), `
 export const replacements = []; export const refreshes = [];
+export function useSearchParams() { return new URLSearchParams(); }
 export function useRouter() { return { replace: path => replacements.push(path), refresh: () => refreshes.push(true) }; }
 export function redirect(path) { throw Object.assign(new Error('redirect'), { destination: path }); }
 `);
@@ -124,12 +128,20 @@ test('validated User seeds page-scoped provider, with no browser initialization'
   const tree = await AuthenticatedDashboard();
   assert.equal(tree.type, AuthProvider); assert.deepEqual(tree.props.initialState.user, user);
   assert.ok(tree.key.startsWith(`${user.id}:${user.email}:`));
-  globalThis.fetch = async () => assert.fail('Unexpected browser /me initialization');
+  // The portfolio request is the only one the browser may make here.
+  const requested = [];
+  globalThis.fetch = async path => {
+    requested.push(path);
+    if (path !== `/api/users/${user.id}/portfolio`) return assert.fail('Unexpected browser /me initialization');
+    return Response.json({ totals: { value: '0.00', priced_cost: '0.00', unrealized_profit: '0.00', realized_profit: '0.00',
+      unpriced_count: 0, unpriced_cost: '0.00' }, holdings: [], page: 1, page_size: 24, total: 0, owned_count: 0, sets: [] });
+  };
   await render(React.cloneElement(tree, {}, React.createElement(React.Fragment, null, React.createElement(Probe), tree.props.children)));
   assert.equal(auth.status, 'authenticated'); assert.deepEqual(auth.user, user);
   assert.match(container.textContent, /first@example.com/); assert.match(container.textContent, /Welcome/);
-  assert.match(container.textContent, /not available yet/); assert.match(container.querySelector('button').textContent, /Sign out/);
+  assert.match(container.textContent, /Your portfolio starts here/); assert.match(container.querySelector('button').textContent, /Sign out/);
   assert.ok(container.querySelector('nav[aria-label="Account"]'));
+  assert.ok(requested.length); assert.deepEqual([...new Set(requested)], [`/api/users/${user.id}/portfolio`]);
 });
 
 test('identity changes remount provider rather than keeping earlier user state', async () => {

@@ -1,8 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { createContext, useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { ApiError } from "../../lib/api/errors";
+
+/** Buy and sell controls for the card on screen, supplied by the card page's layout. */
+export const CardActionsContext =
+  createContext<((card: { cardId: string; cardName: string; returnTo: string }) => ReactNode) | null>(null);
 
 type Load<T> = (key: string, options: { signal: AbortSignal }) => Promise<T>;
 

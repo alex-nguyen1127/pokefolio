@@ -1,17 +1,32 @@
 """Authenticated, owner-only portfolio API."""
 
-from typing import Annotated
+from datetime import date
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_user
+from app.api.routes.cards import NO_NUL, get_card_service
+from app.cards.service import CardService, normalize_text
 from app.db.session import get_session
 from app.models import User
-from app.schemas.portfolio import HoldingsResponse
-from app.services.portfolio import get_user_holdings
+from app.schemas.portfolio import (
+    CardHoldingResponse,
+    HoldingsResponse,
+    PortfolioResponse,
+    RefreshPricesResponse,
+)
+from app.services.portfolio import (
+    CardNotHeldError,
+    get_card_holding,
+    get_portfolio,
+    get_user_holdings,
+    refresh_prices,
+)
 from app.schemas.transaction import (
+    PortfolioHistoryResponse,
     TransactionCreate,
     TransactionHistoryResponse,
     TransactionResponse,
@@ -19,9 +34,13 @@ from app.schemas.transaction import (
 from app.services.transactions import (
     CardNotFoundError,
     InsufficientHoldingsError,
+    TransactionNotFoundError,
+    UnknownPrintingError,
     UserNotFoundError,
     create_transaction,
+    delete_transaction,
     get_user_transactions,
+    search_history,
 )
 
 router = APIRouter(prefix="/users", tags=["portfolio"])
@@ -67,6 +86,11 @@ def record_transaction(
         raise HTTPException(status_code=404, detail="Card not found") from None
     except InsufficientHoldingsError:
         raise HTTPException(status_code=409, detail="Insufficient holdings") from None
+    except UnknownPrintingError:
+        raise HTTPException(status_code=422, detail=[{
+            "type": "value_error", "loc": ["body", "printing"],
+            "msg": "Unknown printing for this card",
+        }]) from None
     return TransactionResponse.model_validate(saved)
 
 
@@ -88,3 +112,78 @@ def transaction_history(
         offset=offset,
         total=total,
     )
+
+
+@router.delete("/{user_id}/transactions/{transaction_id}", status_code=204)
+def remove_transaction(
+    user_id: UUID,
+    transaction_id: UUID,
+    current_user: Annotated[User, Depends(get_portfolio_owner)],
+    # A fresh session, as for recording, so the service owns its transaction.
+    session: Annotated[Session, Depends(get_session, use_cache=False)],
+) -> None:
+    try:
+        delete_transaction(session, current_user.id, transaction_id)
+    except (UserNotFoundError, TransactionNotFoundError):
+        raise HTTPException(status_code=404, detail="Transaction not found") from None
+    except InsufficientHoldingsError:
+        raise HTTPException(status_code=409, detail="Later sales depend on this transaction") from None
+
+
+@router.get("/{user_id}/portfolio", response_model=PortfolioResponse)
+def portfolio(
+    user_id: UUID,
+    current_user: Annotated[User, Depends(get_portfolio_owner)],
+    session: Annotated[Session, Depends(get_session)],
+    q: Annotated[str | None, Query(max_length=100)] = None,
+    set_id: Annotated[str | None, Query(alias="set", max_length=260, pattern=NO_NUL)] = None,
+    sort: Literal["value", "profit", "name", "quantity", "date"] = "value",
+    order: Literal["asc", "desc"] = "desc",
+    page: Annotated[int, Query(ge=1, le=10_000)] = 1,
+):
+    return get_portfolio(
+        session, current_user.id, q=q, set_id=set_id, sort=sort, order=order, page=page)
+
+
+# Declared before /portfolio/{card_id}, which would otherwise match "history".
+@router.get("/{user_id}/portfolio/history", response_model=PortfolioHistoryResponse)
+def portfolio_history(
+    user_id: UUID,
+    current_user: Annotated[User, Depends(get_portfolio_owner)],
+    session: Annotated[Session, Depends(get_session)],
+    limit: Annotated[int, Query(gt=0, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0,
+    q: Annotated[str | None, Query(max_length=100)] = None,
+    type: Annotated[Literal["BUY", "SELL"] | None, Query()] = None,
+    card_id: Annotated[str | None, Query(max_length=50, pattern=NO_NUL)] = None,
+    from_date: Annotated[date | None, Query(alias="from")] = None,
+    to_date: Annotated[date | None, Query(alias="to")] = None,
+):
+    transactions, total = search_history(
+        session, current_user.id, limit, offset, text=normalize_text(q), type=type,
+        card_id=card_id, from_date=from_date, to_date=to_date)
+    return {"transactions": transactions, "limit": limit, "offset": offset, "total": total}
+
+
+@router.get("/{user_id}/portfolio/{card_id}", response_model=CardHoldingResponse)
+def card_holding(
+    user_id: UUID,
+    card_id: Annotated[str, Path(max_length=50, pattern=NO_NUL)],
+    current_user: Annotated[User, Depends(get_portfolio_owner)],
+    session: Annotated[Session, Depends(get_session)],
+):
+    try:
+        return get_card_holding(session, current_user.id, card_id)
+    except CardNotHeldError:
+        raise HTTPException(status_code=404, detail="Holding not found") from None
+
+
+@router.post("/{user_id}/portfolio/refresh-prices", response_model=RefreshPricesResponse)
+def refresh_portfolio_prices(
+    request: Request,
+    user_id: UUID,
+    # Declared first: ownership is checked before the card service is built.
+    current_user: Annotated[User, Depends(get_portfolio_owner)],
+    service: Annotated[CardService, Depends(get_card_service)],
+):
+    return refresh_prices(service, user_id, request.app.state.card_refresh_failures)

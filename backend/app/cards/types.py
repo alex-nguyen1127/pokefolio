@@ -20,6 +20,10 @@ class ProviderUnavailable(ProviderError):
     """Outage, timeout, pause or request limit."""
 
 
+class ProviderBusy(ProviderUnavailable):
+    """The provider was paused or rate limited, so there is no answer for this item."""
+
+
 class ProviderNotFound(ProviderError):
     """The provider has no such item."""
 

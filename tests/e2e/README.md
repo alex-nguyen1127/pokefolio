@@ -9,7 +9,7 @@ python3 -m venv backend/.venv
 backend/.venv/bin/python -m pip install -r backend/requirements-dev.txt
 npx playwright install chromium
 
-# Full suite: 16 authentication and 16 card scenarios plus the public smoke test
+# Full suite: 16 authentication, 16 card and 12 portfolio scenarios plus the public smoke test
 npm run test:e2e
 npm run test:e2e -- --production
 
@@ -71,6 +71,26 @@ fail on, any other external request.
 | cards-14 | A page shown again (Back, Forward, tab and document events, rebuilt from Next's cache) stays hidden until checked | Real session check, delayed by the spec; events dispatched |
 | cards-15 | Registration, sign-in and sign-out work again when returned to in the same tab | Real backend and sessions |
 | cards-16 | Sign-in and registration cannot submit before they are interactive; early typing is kept | Scripts delayed by the spec |
+
+### Portfolio pages (`portfolio.spec.ts`)
+
+Same synthetic cards and isolation. Transactions not entered through the form are
+created through the real API.
+
+| ID | Coverage | Backend/fault source |
+| --- | --- | --- |
+| portfolio-01 | Buy on the card page with a past date, sell on the holding page, exact average-cost numbers on holding and dashboard | Real backend |
+| portfolio-02 | Invalid input and future date never sent; oversell and backdated sale refused; nothing left to sell | Real 409 |
+| portfolio-03 | Delete confirmation and focus, refusal, delete, updated numbers after Back | Real 409 and 204 |
+| portfolio-04 | Printings kept apart, unpriced never zero, unknown holding | Real backend |
+| portfolio-05 | History filters, pages, reload, Back, page past the end | Real backend |
+| portfolio-06 | Dashboard search, set, sort, pages, reload, Back, no match, login return | Real backend |
+| portfolio-07 | Price refresh over two batches | Real backend and synthetic provider |
+| portfolio-08 | Empty portfolio and history, failed load and retry | 503s supplied by the spec |
+| portfolio-09 | Signed-out HTML/RSC carry no portfolio content; login returns to the same view | Real session gates |
+| portfolio-10 | Revoked session on kept pages, Back and Forward | Guarded SQL fixture |
+| portfolio-11 | Keyboard form and delete; 360px without sideways scrolling | Real backend |
+| portfolio-12 | Cancel and Buy/Sell during a delayed save leave the form; one row saved per save | Save held by the spec, then the real backend |
 
 The pending gates fabricate no successful responses. The lost-response scenario
 is explicitly network interception, not a physical network outage. Playwright's

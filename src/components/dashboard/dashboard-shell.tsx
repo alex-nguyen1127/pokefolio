@@ -7,7 +7,7 @@ import { AuthenticatedNavigation } from "../navigation/authenticated-navigation"
 import { DashboardLoading } from "./dashboard-loading";
 
 /** Context drives display only; server checks and FastAPI enforce access. */
-export function DashboardShell({ children, current }: { children: ReactNode; current?: "dashboard" | "cards" }) {
+export function DashboardShell({ children, current }: { children: ReactNode; current?: "dashboard" | "cards" | "history" }) {
   const auth = useAuth();
   const [initialIdentity] = useState(auth.user?.id);
   const root = useRef<HTMLDivElement>(null);

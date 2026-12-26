@@ -1,5 +1,15 @@
 export type ApiErrorKind = "http" | "invalid-response" | "network" | "timeout" | "cancelled" | "invalid-request";
-export type FieldErrors = Partial<Record<"email" | "password", string[]>>;
+export type FieldErrors = Partial<Record<"email" | "password" | "quantity" | "price_per_unit" | "printing" | "traded_on", string[]>>;
+
+/** Fixed wording: the server's own messages and inputs are never shown. */
+const FIELD_MESSAGES: Record<keyof FieldErrors, string> = {
+  email: "Enter a valid email address (up to 255 characters)",
+  password: "Use a password between 12 and 128 characters",
+  quantity: "Enter a whole number of copies, 1 or more",
+  price_per_unit: "Enter a price of 0 or more with at most 2 decimal places",
+  printing: "This printing isn’t known for the card. Choose another",
+  traded_on: "The date can’t be in the future",
+};
 
 /** Never retains raw bodies, submitted values, or underlying exceptions. */
 export class ApiError extends Error {
@@ -46,8 +56,8 @@ export function httpError(status: number, payload: unknown, retry: string | null
     for (const item of detail) {
       if (typeof item !== "object" || item === null || !Array.isArray(item.loc)) continue;
       const field: unknown = item.loc[0] === "body" ? item.loc[1] : undefined;
-      if (field === "email" || field === "password") {
-        fields[field] = [field === "email" ? "Enter a valid email address (up to 255 characters)" : "Use a password between 12 and 128 characters"];
+      if (typeof field === "string" && Object.hasOwn(FIELD_MESSAGES, field)) {
+        fields[field as keyof FieldErrors] = [FIELD_MESSAGES[field as keyof FieldErrors]!];
       }
     }
   }

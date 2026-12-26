@@ -467,11 +467,25 @@ async function returnToTab(page: Page) {
   await answered;
 }
 
+/**
+ * Resolves once each of these API requests has been answered. Call it before the
+ * action that sends them, so that a session is not ended while one is in flight.
+ */
+const answers = (page: Page, ...paths: RegExp[]) => Promise.all(paths.map(path =>
+  page.waitForResponse(response => path.test(new URL(response.url()).pathname))));
+const PORTFOLIO = /^\/api\/users\/[^/]+\/portfolio$/;
+const CARD_LISTS = [/^\/api\/cards\/sets$/, /^\/api\/cards\/filters$/];
+
+/** Leaves each page only once its requests are answered. */
 async function openDashboardThenCards(page: Page) {
+  const portfolio = answers(page, PORTFOLIO);
   await page.goto("/dashboard");
   await expect(welcome(page)).toBeVisible();
+  await portfolio;
+  const lists = answers(page, ...CARD_LISTS);
   await account(page).getByRole("link", { name: "Browse cards", exact: true }).click();
   await expect(nameBox(page)).toBeVisible();
+  await lists;
 }
 
 /** A kept card page asks for its data again when shown; FastAPI refuses an ended session. */
@@ -479,8 +493,11 @@ function allowRefused(auth: { allow(path: string, status: number): void }) {
   for (const path of ["/api/auth/me", "/api/cards", "/api/cards/sets", "/api/cards/filters"]) auth.allow(path, 401);
 }
 
-async function openCard(page: Page, name: string, auth?: { allow(path: string, status: number): void }) {
+async function openCard(page: Page, name: string, auth?: { allow(path: string, status: number): void },
+  { listsAnswered = false } = {}) {
+  const lists = listsAnswered ? answers(page, ...CARD_LISTS) : undefined;
   await page.goto("/dashboard/cards?q=testmon");
+  await lists;
   await cardLink(page, name).click();
   await expect(cardHeading(page, name)).toBeVisible();
   auth?.allow(`/api/cards/${new URL(page.url()).pathname.split("/").at(-1)}`, 401);
@@ -498,11 +515,18 @@ test("cards-12 Back to a kept page after revocation or during an outage never sh
       auth.stage("login");
       if (destination === "dashboard") await openDashboardThenCards(page);
       else {
-        await openCard(page, "Testmon 03", auth);
+        await openCard(page, "Testmon 03", auth, { listsAnswered: true });
+        const portfolio = answers(page, PORTFOLIO);
         await account(page).getByRole("link", { name: "Dashboard", exact: true }).click();
         await expect(welcome(page)).toBeVisible();
+        await portfolio;
       }
-      if (returned) await returnToTab(page);
+      if (returned) {
+        // On the dashboard, the portfolio is asked for again after the session check.
+        const again = destination === "card" ? answers(page, PORTFOLIO) : undefined;
+        await returnToTab(page);
+        await again;
+      }
       auth.stage("history");
       if (failure === "revoke") auth.invalidate(credentials.email, "revoke");
       else await page.route(session, route => route.fulfill({ status: 503, json: { detail: "Unavailable" } }));
@@ -528,7 +552,7 @@ test("cards-12 Back to a kept page after revocation or during an outage never sh
   await signBackIn();
 
   // From a card page back to the search results.
-  await openCard(page, "Testmon 03", auth);
+  await openCard(page, "Testmon 03", auth, { listsAnswered: true });
   auth.invalidate(credentials.email, "revoke");
   await watchFor(page, "Testmon 01", credentials.email);
   await page.goBack();

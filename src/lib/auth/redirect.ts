@@ -1,4 +1,6 @@
 const DEFAULT_RETURN_PATH = "/dashboard";
+/** Set by src/proxy.ts: the dashboard's address, which its layout cannot otherwise see. */
+export const RETURN_PATH_HEADER = "x-pokefolio-return";
 
 /** Return an internal dashboard path, or the fixed safe fallback. No navigation. */
 export function safeReturnPath(value: unknown): string {

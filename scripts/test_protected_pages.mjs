@@ -276,13 +276,13 @@ test('server-rendered forms cannot submit before they are interactive', () => {
 });
 
 test('every page under the protected route groups renders through the checked shell', async () => {
-  const gates = { '(protected)': 'AuthenticatedDashboard', '(cards)': 'AuthenticatedCards' };
+  const gates = { '(protected)': 'AuthenticatedDashboard', '(cards)': 'AuthenticatedCards', '(portfolio)': 'AuthenticatedPortfolio' };
   for (const [group, gate] of Object.entries(gates)) {
     const pages = (await readdir(`src/app/${group}`, { recursive: true })).filter(file => /(^|\/)page\.tsx$/.test(file));
     assert.ok(pages.length, group);
     for (const file of pages) assert.match(await readFile(`src/app/${group}/${file}`, 'utf8'), new RegExp(`<${gate}\\b`), file);
   }
-  for (const file of ['dashboard/authenticated-dashboard.tsx', 'cards/authenticated-cards.tsx']) {
+  for (const file of ['dashboard/authenticated-dashboard.tsx', 'cards/authenticated-cards.tsx', 'portfolio/authenticated-portfolio.tsx']) {
     assert.match(await readFile(`src/components/${file}`, 'utf8'), /<DashboardShell\b/, file);
   }
 });

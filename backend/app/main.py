@@ -16,6 +16,8 @@ app = FastAPI(title="PokéFolio API")
 app.state.auth_rate_limiter = AuthRateLimiter()
 app.state.card_gateway = ProviderGateway()
 app.state.card_flights = SingleFlight()
+# When price refreshes last failed, by (provider, card ID). Lost on restart.
+app.state.card_refresh_failures = {}
 app.add_middleware(AuthRateLimitMiddleware)
 # Starlette's last-added middleware runs first: reject CSRF before admission.
 app.add_middleware(CSRFMiddleware)
