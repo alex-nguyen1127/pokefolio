@@ -35,6 +35,11 @@ PokéFolio tracks a Pokémon card portfolio.
   - `/cards`, `/cards/sets`, `/cards/filters`, `/cards/{id}` (GET), signed in only
   - `/users/{id}/analytics/performance` and `/analytics/breakdown` (GET), owner
     only. See [[portfolio-analytics-build]]
+- **Sealed products:** the backend (part 1) is built; there are no pages yet.
+  `/sealed`, `/sealed/filters`, `/sealed/{id}`, `POST
+  /users/{id}/portfolio/transactions`, `/users/{id}/portfolio/sealed/{id}` and
+  `kind=card|sealed`. A daily copy of the sealed list runs under the same setting
+  as the card check. See [[sealed-product-support-build]].
 - **Price history:** every successful price check adds to `card_price_history`.
   A daily check of owned cards runs only with `POKEFOLIO_DAILY_PRICES=true`,
   which `npm run app:start` sets.
@@ -43,7 +48,8 @@ PokéFolio tracks a Pokémon card portfolio.
 - **Database:** PostgreSQL 17 from `compose.yaml`, on `127.0.0.1:5432`. Alembic
   migrations 0001-0004 create cards, users, transactions and sessions; 0005 adds
   card details, sets, external IDs, prices and the card cache; 0006 adds each
-  transaction's printing and trade date, and 0007 adds price history.
+  transaction's printing and trade date, 0007 adds price history and 0008 adds
+  sealed products.
 - **Security rules:** hashed session tokens in an HttpOnly cookie, a trusted
   Origin required on unsafe methods, 5 logins and 3 registrations per minute.
 
@@ -111,7 +117,7 @@ Run from the repository root unless noted. Counts are test functions in the sour
 | Suite | Command | Covers |
 | --- | --- | --- |
 | App runner | `npm run test:runner` | Stand-in servers and commands; no database |
-| Backend | `cd backend && .venv/bin/python -m unittest discover -s tests -v` | 271 tests, 14 of them PostgreSQL |
+| Backend | `cd backend && .venv/bin/python -m unittest discover -s tests -v` | 307 tests, 19 of them PostgreSQL |
 | API client | `npm run test:api` | 10 tests |
 | Auth provider | `npm run test:auth` | 15 tests |
 | Server session | `npm run test:session` | 16 tests |
@@ -136,7 +142,8 @@ Run the three integration runners and E2E one at a time. They temporarily modify
 
 ### PostgreSQL tests
 
-Fourteen tests use real PostgreSQL: `test_transactions_postgres.py`,
+Nineteen tests use real PostgreSQL: three in `test_sealed_postgres.py`, two in
+`test_sealed_migration.py`, `test_transactions_postgres.py`,
 `test_registration_postgres.py`, `test_cards_postgres.py`,
 `PostgreSQLCardMigrationTests` in `test_cards_migration.py`,
 `PostgreSQLCurrentUserTests` in `test_current_user.py`, two in
@@ -169,6 +176,7 @@ Fourteen tests use real PostgreSQL: `test_transactions_postgres.py`,
 - Cleanup uses `addCleanup`; environment changes use `patch.dict`.
 - API tests use `TestClient` with `Origin: http://localhost:3000`.
 - Auth tests call `isolate_auth_rate_limit` from `rate_limit_helpers.py`.
+- Sealed tests use `sealed_fixtures.py`: a fake source behind the gateway.
 - Card tests use `card_fixtures.py`: `CardApiTestCase`, fake providers and
   `block_network`. Automated tests never contact a card provider.
 - PostgreSQL tests use `skipUnless`, a database name check and a random schema.

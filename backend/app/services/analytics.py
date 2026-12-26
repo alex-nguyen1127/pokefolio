@@ -14,11 +14,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.cards.storage import utc
-from app.models import CardPriceHistory, Transaction
-from app.schemas.portfolio import CardFields
+from app.models import CardPriceHistory, SealedPriceHistory, Transaction
+from app.schemas.portfolio import ItemFields
 from app.services.portfolio import (
-    CURRENCY, PRECISION, ZERO, Position, apply_transaction, build_positions,
-    load_positions, money, portfolio_totals, replay_order, rounded, set_key, valuation,
+    CURRENCY, PRECISION, ZERO, Position, apply_transaction, build_positions, holding_key,
+    identity, load_positions, money, portfolio_totals, replay_order, rounded, set_key, valuation,
 )
 
 RANGE_MONTHS = {"1m": 1, "3m": 3, "1y": 12}
@@ -74,21 +74,34 @@ def _sample_dates(period: str, first: date, today: date) -> list[date]:
     return days
 
 
-def _observations(session: Session, user_id: UUID, zone: ZoneInfo) -> dict:
-    """(day, source, market) per card and printing, in the order saved. One query."""
-    history = CardPriceHistory
-    rows = session.execute(
-        select(history.card_id, history.printing, history.source, history.market, history.saved_at)
-        .where(history.card_id.in_(
-                   select(Transaction.card_id).where(Transaction.user_id == user_id)),
-               history.currency == CURRENCY)
-        .order_by(history.card_id, history.saved_at, history.id)
-    )
-    result: dict[tuple[str, str], list] = {}
-    for card_id, printing, source, market, saved_at in rows:
-        seen = result.setdefault((card_id, printing), [])
-        day = utc(saved_at).astimezone(zone).date()
-        seen.append((day, source, market))
+def _observations(session: Session, user_id: UUID, zone: ZoneInfo, kind: str = "all") -> dict:
+    """(day, source, market) per holding, in the order saved. One query per kind."""
+    result: dict[tuple, list] = {}
+
+    def add(key: tuple, source: str, market, saved_at) -> None:
+        result.setdefault(key, []).append((utc(saved_at).astimezone(zone).date(), source, market))
+
+    if kind in ("card", "all"):
+        history = CardPriceHistory
+        for card_id, printing, source, market, saved_at in session.execute(
+                select(history.card_id, history.printing, history.source, history.market,
+                       history.saved_at)
+                .where(history.card_id.in_(
+                           select(Transaction.card_id).where(Transaction.user_id == user_id)),
+                       history.currency == CURRENCY)
+                .order_by(history.card_id, history.saved_at, history.id)):
+            add(("card", card_id, printing), source, market, saved_at)
+    if kind in ("sealed", "all"):
+        history = SealedPriceHistory
+        for product_id, source, market, saved_at in session.execute(
+                select(history.sealed_product_id, history.source, history.market,
+                       history.saved_at)
+                .where(history.sealed_product_id.in_(
+                           select(Transaction.sealed_product_id)
+                           .where(Transaction.user_id == user_id)),
+                       history.currency == CURRENCY)
+                .order_by(history.sealed_product_id, history.saved_at, history.id)):
+            add(("sealed", product_id, None), source, market, saved_at)
     return result
 
 
@@ -149,14 +162,14 @@ def _past_points(days: list[date], groups: dict, observations: dict) -> list[dic
 
 
 def get_performance(session: Session, user_id: UUID, period: str, zone: ZoneInfo,
-                    now: datetime | None = None) -> dict:
-    """Three queries. The last point is today, from current prices and every transaction."""
+                    now: datetime | None = None, *, kind: str = "all") -> dict:
+    """Three queries per kind. The last point is today, from current prices and every transaction."""
     today = (now or datetime.now(timezone.utc)).astimezone(zone).date()
-    rows, prices = load_positions(session, user_id)
-    observations = _observations(session, user_id, zone)
-    groups: dict[tuple[str, str | None], list] = {}
-    for item, _ in rows:
-        groups.setdefault((item.card_id, item.printing), []).append(item)
+    rows, prices = load_positions(session, user_id, kind=kind)
+    observations = _observations(session, user_id, zone, kind)
+    groups: dict[tuple, list] = {}
+    for item, thing in rows:
+        groups.setdefault(holding_key(item, thing), []).append(item)
     for transactions in groups.values():
         transactions.sort(key=replay_order)
 
@@ -171,7 +184,7 @@ def get_performance(session: Session, user_id: UUID, period: str, zone: ZoneInfo
         priced = [item for item in positions if item["quantity"] and item["value"] is not None]
         estimated = False
         for item in priced:
-            key = item["card_id"], item["printing"]
+            key = item["kind"], item["card_id"] or item["sealed_product_id"], item["printing"]
             source = prices[key].source
             saved_on = next((day for day, other, _ in reversed(observations.get(key, []))
                              if other == source), None)
@@ -206,7 +219,8 @@ def _allocation(priced: list[dict], describe) -> list[dict]:
     for item in priced:
         key, name, extras = describe(item)
         group = groups.setdefault(key, {
-            "id": key, "name": name, "set_name": None, "card_number": None, "value": ZERO} | extras)
+            "id": key, "name": name, "set_name": None, "card_number": None, "kind": None,
+            "value": ZERO} | extras)
         group["value"] += item["value"]
     ordered = sorted(groups.values(),
                      key=lambda g: (-g["value"], g["name"].casefold(), g["id"]))
@@ -220,14 +234,10 @@ def _allocation(priced: list[dict], describe) -> list[dict]:
             for group, percentage in zip(shown, _percentages([g["value"] for g in shown]))]
 
 
-def _identity(item: dict) -> tuple:
-    return item["card_name"].casefold(), item["card_id"], item["printing"] or ""
-
-
 def _ranking(priced: list[dict], direction: int) -> dict:
     """``direction`` 1 for holdings in profit, -1 for those at a loss."""
     matches = sorted((item for item in priced if item["unrealized_profit"] * direction > 0),
-                     key=_identity)
+                     key=identity)
     ratio = {id(item): item["unrealized_profit"] / item["cost"]
              for item in matches if item["cost"]}
 
@@ -245,10 +255,10 @@ def _ranking(priced: list[dict], direction: int) -> dict:
             "by_amount": [entry(item) for item in by_amount[:RANKED]]}
 
 
-def get_breakdown(session: Session, user_id: UUID) -> dict:
-    """Two queries."""
-    rows, prices = load_positions(session, user_id)
-    rarities = {card.id: card.rarity for _, card in rows}
+def get_breakdown(session: Session, user_id: UUID, *, kind: str = "all") -> dict:
+    """Two queries per kind."""
+    rows, prices = load_positions(session, user_id, kind=kind)
+    rarities = {card.id: card.rarity for item, card in rows if holding_key(item, card)[0] == "card"}
     with localcontext(PRECISION):
         positions = [rounded(item) for item in build_positions(rows, prices)]
         totals = portfolio_totals(positions)
@@ -259,14 +269,23 @@ def get_breakdown(session: Session, user_id: UUID) -> dict:
             None if totals["unrealized_profit"] is None
             else money(totals["realized_profit"] + totals["unrealized_profit"]))
 
+        def by_item(item: dict) -> tuple:
+            if item["kind"] == "sealed":
+                return "sealed:" + item["sealed_product_id"], item["card_name"], {
+                    "id": item["sealed_product_id"], "kind": "sealed",
+                    "set_name": item["set_name"]}
+            return item["card_id"], item["card_name"], {
+                "set_name": item["set_name"], "card_number": item["card_number"], "kind": "card"}
+
         def by_rarity(item: dict) -> tuple:
+            if item["kind"] == "sealed":
+                return "sealed", "Sealed product", {}
             rarity = rarities[item["card_id"]] or "Unknown"
             return rarity, rarity, {}
 
         allocation = {
             "set": _allocation(priced, lambda item: (set_key(item), item["set_name"], {})),
-            "card": _allocation(priced, lambda item: (item["card_id"], item["card_name"], {
-                "set_name": item["set_name"], "card_number": item["card_number"]})),
+            "card": _allocation(priced, by_item),
             "rarity": _allocation(priced, by_rarity),
         }
 
@@ -274,12 +293,16 @@ def get_breakdown(session: Session, user_id: UUID) -> dict:
         for item in positions:
             sold = sum(t["quantity"] for t in item["transactions"] if t["type"] == "SELL")
             if sold:
-                sales.append({field: item[field] for field in CardFields.model_fields} | {
+                sales.append({field: item[field] for field in ItemFields.model_fields} | {
                     "printing": item["printing"], "quantity_sold": sold,
                     "quantity_owned": item["quantity"],
-                    "realized_profit": item["realized_profit"]})
-        sales.sort(key=lambda item: (-item["realized_profit"], _identity(item)))
+                    "realized_profit": item["sales_profit"]})
+        sales.sort(key=lambda item: (-item["realized_profit"], identity(item)))
+        by_kind = _allocation(priced, lambda item: (
+            item["kind"], {"card": "Cards", "sealed": "Sealed"}[item["kind"]], {}))
         return {
             "owned_count": len(held), "totals": totals, "allocation": allocation,
+            "by_kind": by_kind,
+            "opened_cost": money(sum((item["opened_cost"] for item in positions), ZERO)),
             "best": _ranking(priced, 1), "worst": _ranking(priced, -1), "sales": sales,
         }

@@ -1,0 +1,258 @@
+# Sealed product support spec
+
+Status: **approved by the user on 2026-12-26**, including the TCGCSV downloads, the
+test changes listed below and stopping the app. Applying migration `0008` to the
+development database is not yet approved.
+Related: [[index]], [[project-notes]], [[api-integration-spec]],
+[[card-provider-guide]], [[portfolio-dashboard-spec]],
+[[portfolio-analytics-spec]], [[test-baseline]].
+Branch: `feature/sealed-product-support`.
+
+## Goal
+
+A signed-in user can find sealed products next to cards, record buying, selling
+and opening them, and see cards and sealed products as one portfolio.
+
+## User decisions
+
+- Source: TCGCSV, a free daily copy of TCGplayer data. No key or account.
+- The whole sealed list is saved in the app's database and updated once a day
+  while the app runs.
+- One search page with All, Cards and Sealed. All shows both in separate sections.
+- Included: packs, bundles, booster boxes, Elite Trainer Boxes, tins, blisters,
+  collections, decks and cases, with a type filter. Accessories are left out.
+- **Opened**: takes a product out of the holdings and counts its cost as spent.
+  Pulled cards are added at $0 and linked to the product they came from.
+- One combined total everywhere, with an All, Cards and Sealed switch on the
+  dashboard, history and analytics, and a cards versus sealed split.
+- Tests for the feature, plus regression testing of everything before it.
+
+## What was checked, 2026-12-26
+
+- TCGdex documents no sealed products.
+- TCGCSV: 222 Pokémon groups. In four sampled groups, 749 products had no card
+  number or rarity, and 537 of those had a market price. Price rows are USD, one
+  per product. Files are refreshed around 20:00 UTC.
+- Its rules: sync at most once a day, pause between requests, name the client, stay
+  under 10,000 requests a day, no calls from browsers.
+- It is one person's project with no written license. Review before any public
+  launch, together with TCGdex's terms.
+
+## Rules for the numbers
+
+- A sealed holding is one product. It has no printing, and the price is for an
+  unopened one.
+- Buying and selling follow the existing average-cost rules, using the same
+  functions as cards.
+- **Opening** removes `quantity x average cost` from cost and subtracts it from
+  realized profit. It is labelled "Opened", never shown as a sale.
+- **A pull** is an ordinary purchase of a card, at $0 unless changed, that names
+  the opening it came from. It cannot be dated before that opening.
+- **Result of an opening** is what its pulls are worth at today's prices, minus the
+  cost of what was opened. It counts every pull, even if sold since, and says how
+  many have no price. It is information only and never enters the totals.
+- No sequence of buys, sales, openings or deletes may take a quantity below zero on
+  any date. An opening with linked pulls cannot be deleted until they are.
+- Missing prices stay "Unavailable", never $0. Today's point still equals the
+  dashboard, for each of All, Cards and Sealed.
+- The switch changes totals as well as lists. Search and set filters do not.
+- Decimal arithmetic on the server only. USD only.
+
+Worked example, also a test: buy 1 box at 50.00, open it, add a pull at 0.00 whose
+market price is 30.00. Value 30.00, cost 0.00, unrealized 30.00, realized -50.00,
+total profit -20.00, and the opening's result is -20.00.
+
+## Design: part 1, backend
+
+### Database: migration `0008`
+
+New tables, following the card tables:
+
+- `sealed_products`: app-owned ID, name, type, set name, set (when matched),
+  image, and when it was last seen.
+- `sealed_external_ids`: provider's ID to app ID, so the source can be replaced.
+- `sealed_prices`: latest low, mid, high and market price per source and currency.
+- `sealed_price_history`: one row per successful daily check, for products any user
+  has ever traded. Rows are only added.
+- `sealed_sync`: when each provider group was last updated.
+
+Changes to `transactions`:
+
+- `card_id` may be empty, `sealed_product_id` is added, and exactly one is set.
+- `type` also allows `OPEN`, only for sealed products.
+- `opened_from`: optional link from a card purchase to an opening.
+
+Existing rows are unchanged. The downgrade refuses to run while sealed
+transactions exist, rather than deleting them. Tests use disposable databases
+only. Applying it to the development database needs a separate yes, after a
+backup.
+
+### Provider
+
+- A `SealedProvider` interface in `backend/app/sealed/`, one adapter for TCGCSV, and
+  a `SEALED_API_PROVIDER` setting, as for cards. No provider name, URL or field
+  leaves the adapter.
+- Calls go through the existing gateway code, in a separate instance with its own
+  limits, so trouble with one source never pauses the other. The client name stays
+  generic, with no personal or project details.
+- A product is sealed if it has neither a card number nor a rarity and is not an
+  accessory. Its type comes from its name. When unclear, the type is "Other".
+- Sets are linked to the app's card sets only on an exact name match, ignoring the
+  provider's prefix such as "SWSH09: ". Otherwise the provider's name is kept.
+
+### Daily update
+
+- Runs in the background like the daily card check, under the same
+  `POKEFOLIO_DAILY_PRICES=true` setting. It is off in every test.
+- Once per published update: one request to see if there is a new one, the group
+  list, prices for each group, and product lists only when new or changed. About
+  450 requests the first time. At least 250 ms between requests, never more than
+  1,000 a day.
+- Each group is saved in its own transaction, so a restart continues where it
+  stopped. No transaction is open during a request.
+- A failure keeps the saved data and is retried the next hour. A product or price
+  missing from a good answer is kept, but its price becomes unavailable.
+- Buying a product saves its current price as the first point of its history.
+
+### Endpoints
+
+All need a signed-in user. Portfolio ones are owner only, with the existing CSRF
+check, errors and no-store headers.
+
+- `GET /sealed?q=&set=&type=&page=` and `GET /sealed/filters`: search the saved list,
+  24 per page, newest set first. They never call the provider, and say if the first
+  download has not finished.
+- `GET /sealed/{id}`: details, prices and price date.
+- `POST /users/{id}/portfolio/transactions`: buy, sell or open a sealed product, or
+  buy a pulled card.
+- `GET /users/{id}/portfolio/sealed/{product_id}`: one sealed holding, its
+  transactions, and each opening with its pulls and result.
+- `kind=card|sealed` on the existing portfolio, history and analytics endpoints.
+  Without it they cover everything. Sealed rows are marked as sealed. The cards
+  versus sealed split is a new field beside the existing splits.
+- `GET /holdings`, and `GET` and `POST /users/{id}/transactions`, stay as they are,
+  for cards only.
+- Deleting works as now for every kind.
+
+List and analytics endpoints keep a fixed number of queries.
+
+## Design: part 2, frontend
+
+Read the relevant guides in `node_modules/next/dist/docs/` first (see AGENTS.md).
+New pages use the existing route groups and protected shell.
+
+- **Search `/dashboard/cards`**: All, Cards and Sealed. All shows up to four
+  matching sealed products with "See all", then the card results as today. Space is
+  reserved so nothing jumps. Sealed has its own set and type filters. If one source
+  fails, the other still works.
+- **Sealed product `/dashboard/sealed/[id]`**: image, type, set, prices with their
+  date, and Buy, Sell and Opened.
+- **Sealed holding `/dashboard/holdings/sealed/[id]`**: the numbers, transactions and
+  openings.
+- **Opened**: asks for quantity and date, explains that the cost counts as spent,
+  then offers to add pulled cards. Pulls can also be added later. Each is found with
+  the card search and has a printing, quantity and price, starting at $0.
+- **Dashboard, history and analytics**: the switch, a "Sealed" label on rows,
+  "Opened" in history and its filter, and the new split.
+- "Refresh prices" stays for cards. Sealed prices show their own date, with a note
+  that they update daily.
+- Everything is in the URL, so reload, Back and signing in return to the same view.
+- Loading, empty, no-match, error, not-found and first-download states. Keyboard and
+  screen-reader accessible, and usable at 360 px.
+- Sealed images load from one more allowed host, set in `next.config.ts`. Anything
+  else shows a placeholder.
+
+## Out of scope
+
+Condition or damaged boxes, expected value of unopened packs, barcode scanning,
+past prices from TCGCSV's archive, alerts, other currencies and deployment. No new
+packages.
+
+## Tests
+
+Follow the patterns in [[project-notes]]. No automated test contacts a provider.
+
+- Backend: `backend/tests/test_sealed_*.py`: the worked example, a comparison with
+  a separate reference calculation over random mixed histories, adapter and type
+  rules, the daily update (limits, resume, failure, off by default), swapping the
+  provider, search, ownership, simultaneous opening and selling on PostgreSQL,
+  speed, and migration `0008`.
+- Frontend: `scripts/test_sealed.mjs` with `npm run test:sealed`.
+- Browser: `tests/e2e/sealed.spec.ts`, scenarios `portfolio-24` onward. Synthetic
+  sealed data in a new `scripts/e2e_sealed.py`.
+- **Regression:** the full existing suite, lint, type check and build once on each
+  part's final code. Independent suites run at the same time. Only failures are
+  repeated, and each is explained. Logs are kept until the part is committed.
+
+### Existing tests that must change
+
+Approved by the user on 2026-12-26. No assertion may be removed or loosened.
+
+1. `test_revision_chain` in `backend/tests/test_sessions.py`: newest migration
+   `0007` becomes `0008`.
+2. `check_round_trip` in `backend/tests/test_analytics_migration.py`: its exact
+   comparison with the models moves to the newest migration, using the existing
+   `later_migrations` helper.
+3. `ProviderBoundaryTests` in `backend/tests/test_cards_swap.py`: the new adapter and
+   its registration join the files allowed to name a provider, and the new
+   provider's name joins the words banned everywhere else.
+4. `scripts/e2e_backend.py`, a test helper: loads the synthetic sealed data.
+
+Approved separately by the user the same day, after part 1 was first built:
+
+- `test_provider_price_fields_stay_in_the_adapter` in
+  `backend/tests/test_cards_acceptance.py`: also allows the new adapter,
+  `tcgcsv.py`. The field names stay banned everywhere else.
+- `test_history_analytics_and_due_cards_on_postgresql` in
+  `backend/tests/test_analytics_migration.py`: its setup also applies the later
+  migrations, so portfolio calculations can cover cards and sealed products by
+  default. No check changes.
+
+Allowed only if no tidy design avoids them, and reported afterwards:
+
+5. Setup lines in `scripts/test_cards.mjs`, `test_portfolio.mjs`,
+   `test_analytics.mjs` and `test_dashboard.mjs`: new source files in the list each
+   one compiles.
+6. `tests/e2e/cards.spec.ts`: waiting for the page's new sealed request before
+   ending a session, as already done for its other requests. No newly allowed
+   error responses.
+
+Anything else: find a design that avoids it, or stop and ask before editing.
+
+## Delivery
+
+1. Stop the app. Builder makes part 1. Tester checks it, mainly the numbers, the
+   changed transactions table, ownership and the daily update.
+2. The user approves or declines migration `0008` on the development database.
+3. Builder makes part 2. Tester focuses on search, opening and pulls, the combined
+   totals and session protection.
+4. Commit each part locally after it passes. Start the app, watch the first real
+   download, and open a signed-in page in the normal setup before calling it ready.
+5. Ask before pushing. If a part still fails after two rounds of fixes, stop and
+   ask the user.
+
+Notes: [[sealed-product-support-build]] and [[sealed-product-support-test]].
+
+## Acceptance criteria
+
+1. Sealed products can be found by name, set and type, alone and next to cards.
+   Accessories and single cards do not appear among them.
+2. The daily update respects the source's rules, resumes after a stop, never loses
+   saved data, and never runs in tests.
+3. Buying, selling and opening work with past dates and no future ones, and no
+   sequence, including simultaneous ones, takes a quantity below zero.
+4. The worked example is exact, and results match a separate calculation.
+5. Pulls are linked to their opening, and its result follows the rules above.
+6. All, Cards and Sealed totals agree between the dashboard and analytics, and
+   Cards plus Sealed equals All.
+7. A portfolio without sealed products gives the same numbers as before.
+8. Unpriced products are never valued at $0.
+9. Every new page and switch survives reload, Back and signing in again, works at
+   360 px and by keyboard, and shows its states correctly.
+10. No user can read or change another's data, and signed-out or ended sessions
+    show no content.
+11. Migration `0008` keeps every existing row, upgrades and downgrades on
+    disposable databases, and refuses to discard sealed transactions.
+12. The sealed source can be replaced without changing saved transactions.
+13. All existing tests pass, apart from the approved changes above, and all new
+    tests pass.

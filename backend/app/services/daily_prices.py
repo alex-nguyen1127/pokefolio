@@ -98,6 +98,7 @@ class DailyPriceCheck:
     def _due(self, key: str) -> list[tuple[str, str]]:
         """Owned, linked cards not checked this UTC day: oldest first, recent failures last."""
         owned = (select(Transaction.card_id)
+                 .where(Transaction.card_id.is_not(None))  # Cards only.
                  .group_by(Transaction.user_id, Transaction.card_id)
                  .having(net_quantity_column() > 0))
         with self.open_session() as session, session.begin():

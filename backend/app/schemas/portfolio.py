@@ -2,6 +2,7 @@
 
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -26,8 +27,17 @@ class CardFields(BaseModel):
     image_url: str | None
 
 
-class PositionResponse(CardFields):
-    """One card in one printing. Money is in USD, rounded to cents."""
+class ItemFields(CardFields):
+    """A card or a sealed product. For a sealed one ``card_id`` is null."""
+
+    kind: Literal["card", "sealed"] = "card"
+    card_id: str | None
+    sealed_product_id: str | None = None
+    product_type: str | None = None
+
+
+class PositionResponse(ItemFields):
+    """One card in one printing, or one sealed product. Money is in USD, rounded to cents."""
 
     printing: str | None
     quantity: int

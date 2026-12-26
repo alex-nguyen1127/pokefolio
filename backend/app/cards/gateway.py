@@ -53,8 +53,10 @@ def _retry_after(value: str | None) -> float:
 class ProviderGateway:
     """Process-local limits for one development worker; counts reset on restart."""
 
-    def __init__(self, *, clock: Callable[[], float] = monotonic, calls_per_minute: int = 60) -> None:
+    def __init__(self, *, clock: Callable[[], float] = monotonic, calls_per_minute: int = 60,
+                 max_response_bytes: int | None = None) -> None:
         self._clock = clock
+        self.max_response_bytes = max_response_bytes
         self.calls_per_minute = calls_per_minute
         self._slots = BoundedSemaphore(MAX_CONCURRENT_CALLS)
         self._lock = Lock()
@@ -64,6 +66,20 @@ class ProviderGateway:
 
     def get_json(self, url: str, deadline: Deadline) -> object:
         """GET once, without retries or redirects, and decode numbers as decimals."""
+        body = self._get(url, deadline)
+        try:
+            return json.loads(body, parse_float=Decimal, parse_constant=_reject_constant)
+        except (ValueError, RecursionError):
+            raise ProviderResponseError("Invalid JSON") from None
+
+    def get_text(self, url: str, deadline: Deadline) -> str:
+        """The same single GET and limits, for an answer that is plain text."""
+        try:
+            return self._get(url, deadline).decode("utf-8")
+        except UnicodeDecodeError:
+            raise ProviderResponseError("Invalid text") from None
+
+    def _get(self, url: str, deadline: Deadline) -> bytes:
         if not self._slots.acquire(timeout=deadline.remaining()):
             raise ProviderBusy("Timed out waiting for a request slot")
         try:
@@ -96,10 +112,7 @@ class ProviderGateway:
             raise ProviderNotFound
         if status != 200:
             raise ProviderResponseError(f"Unexpected status {status}")
-        try:
-            return json.loads(body, parse_float=Decimal, parse_constant=_reject_constant)
-        except (ValueError, RecursionError):
-            raise ProviderResponseError("Invalid JSON") from None
+        return body
 
     async def _fetch(self, url: str) -> tuple[int, str | None, bytes]:
         async with httpx.AsyncClient(
@@ -109,10 +122,11 @@ class ProviderGateway:
                 "Accept": "application/json", "User-Agent": "card-client",
             }) as response:
                 body = bytearray()
+                limit = self.max_response_bytes or MAX_RESPONSE_BYTES
                 if response.status_code == 200:
                     async for chunk in response.aiter_bytes():
                         body.extend(chunk)
-                        if len(body) > MAX_RESPONSE_BYTES:
+                        if len(body) > limit:
                             raise ProviderResponseError("Response too large")
                 return response.status_code, response.headers.get("retry-after"), bytes(body)
 

@@ -110,7 +110,7 @@ class PriceFieldBoundaryTests(unittest.TestCase):
         found = [path.relative_to(root).as_posix()
                  for folder in ("backend/app", "backend/alembic", "src")
                  for path in (root / folder).rglob("*")
-                 if path.suffix in {".py", ".ts", ".tsx"} and path.name != "tcgdex.py"
+                 if path.suffix in {".py", ".ts", ".tsx"} and path.name not in ("tcgdex.py", "tcgcsv.py")
                  and fields.search(path.read_text())]
         self.assertEqual(found, [])
 

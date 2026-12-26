@@ -285,6 +285,24 @@ with a pause after a 429 or three failures. Limits assume one worker.
 The card endpoints need migration `0005`. Adding or switching a provider is
 described in `brain/card-provider-guide.md`.
 
+## Sealed products (local development only)
+
+Sealed products are copied from a daily price source into the database. Endpoints
+never call the source. All need a signed-in user; portfolio ones are owner only.
+
+- `GET /sealed?q=&set=&type=&page=`, `GET /sealed/filters`, `GET /sealed/{id}`
+- `POST /users/{id}/portfolio/transactions`: a sealed `BUY`, `SELL` or `OPEN`
+  (`sealed_product_id`), or a card `BUY` with `card_id` and `opened_from`
+- `GET /users/{id}/portfolio/sealed/{product_id}`
+- `kind=card|sealed` on the portfolio, portfolio history and analytics endpoints.
+  Without it they cover both. `/holdings` and `/transactions` stay cards only.
+
+The download runs only with `POKEFOLIO_DAILY_PRICES=true`: once per published
+update, at least 250 ms between requests and at most 1,000 a UTC day. The source
+is chosen by `SEALED_API_PROVIDER` (default in `app/sealed/registry.py`).
+Migration `0008` is required. Its downgrade refuses while sealed transactions or
+openings exist.
+
 ## Database migrations
 
 Alembic uses `DATABASE_URL` from the environment or the root `.env`, with the
