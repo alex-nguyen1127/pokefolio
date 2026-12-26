@@ -97,7 +97,7 @@ class SessionMigrationTests(unittest.TestCase):
         config = Config(str(BACKEND / "alembic.ini"))
         config.set_main_option("script_location", str(BACKEND / "alembic"))
         scripts = ScriptDirectory.from_config(config)
-        self.assertEqual(scripts.get_current_head(), "0006")
+        self.assertEqual(scripts.get_current_head(), "0007")
         self.assertEqual(scripts.get_revision("0004").down_revision, "0003")
 
     def test_upgrade_and_downgrade(self):

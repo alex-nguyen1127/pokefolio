@@ -4,7 +4,7 @@ from datetime import date
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_user
@@ -12,11 +12,18 @@ from app.api.routes.cards import NO_NUL, get_card_service
 from app.cards.service import CardService, normalize_text
 from app.db.session import get_session
 from app.models import User
+from app.schemas.analytics import BreakdownResponse, PerformanceResponse
 from app.schemas.portfolio import (
     CardHoldingResponse,
     HoldingsResponse,
     PortfolioResponse,
     RefreshPricesResponse,
+)
+from app.services.analytics import (
+    UnknownTimeZoneError,
+    get_breakdown,
+    get_performance,
+    parse_zone,
 )
 from app.services.portfolio import (
     CardNotHeldError,
@@ -187,3 +194,33 @@ def refresh_portfolio_prices(
     service: Annotated[CardService, Depends(get_card_service)],
 ):
     return refresh_prices(service, user_id, request.app.state.card_refresh_failures)
+
+
+@router.get("/{user_id}/analytics/performance", response_model=PerformanceResponse)
+def analytics_performance(
+    response: Response,
+    user_id: UUID,
+    current_user: Annotated[User, Depends(get_portfolio_owner)],
+    session: Annotated[Session, Depends(get_session)],
+    period: Annotated[Literal["1m", "3m", "1y", "all"], Query(alias="range")],
+    tz: Annotated[str, Query(max_length=64)],
+):
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        zone = parse_zone(tz)
+    except UnknownTimeZoneError:
+        raise HTTPException(status_code=422, detail=[{
+            "type": "value_error", "loc": ["query", "tz"], "msg": "Unknown time zone",
+        }]) from None
+    return get_performance(session, current_user.id, period, zone)
+
+
+@router.get("/{user_id}/analytics/breakdown", response_model=BreakdownResponse)
+def analytics_breakdown(
+    response: Response,
+    user_id: UUID,
+    current_user: Annotated[User, Depends(get_portfolio_owner)],
+    session: Annotated[Session, Depends(get_session)],
+):
+    response.headers["Cache-Control"] = "no-store"
+    return get_breakdown(session, current_user.id)

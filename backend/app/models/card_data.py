@@ -1,10 +1,10 @@
-"""Card sets, links to external APIs, latest prices and the provider cache."""
+"""Card sets, links to external APIs, latest and past prices and the provider cache."""
 
 from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (
-    DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint,
+    DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -50,6 +50,23 @@ class CardPriceRecord(Base):
     high: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     market: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CardPriceHistory(Base):
+    """One printing's market price at one successful check. Rows are only added."""
+
+    __tablename__ = "card_price_history"
+    __table_args__ = (Index("ix_card_price_history_card_saved", "card_id", "saved_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    card_id: Mapped[str] = mapped_column(String(50), ForeignKey("cards.id"), nullable=False)
+    source: Mapped[str] = mapped_column(String(50), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    printing: Mapped[str] = mapped_column(String(100), nullable=False)
+    # Null when the check found no market price.
+    market: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # Provider's.
+    saved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class CardApiCache(Base):

@@ -116,6 +116,19 @@ class ProviderGateway:
                             raise ProviderResponseError("Response too large")
                 return response.status_code, response.headers.get("retry-after"), bytes(body)
 
+    def paused(self) -> bool:
+        with self._lock:
+            return self._clock() < self._paused_until
+
+    def background_room(self) -> int:
+        """Calls a background task may make now; half of each minute is left for people."""
+        with self._lock:
+            now = self._clock()
+            if now < self._paused_until:
+                return 0
+            recent = sum(1 for at in self._calls if at > now - 60)
+            return max(max(self.calls_per_minute // 2, 1) - recent, 0)
+
     def _admit(self) -> None:
         with self._lock:
             now = self._clock()

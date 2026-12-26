@@ -36,6 +36,14 @@ def run(connection, action):
         action()
 
 
+def later_migrations(revision):
+    """Every migration after ``revision``, oldest first."""
+    config = Config(str(BACKEND / "alembic.ini"))
+    config.set_main_option("script_location", str(BACKEND / "alembic"))
+    scripts = ScriptDirectory.from_config(config).iterate_revisions("heads", revision)
+    return [migration(Path(script.path).name) for script in reversed(list(scripts))]
+
+
 def check_round_trip(test, connection):
     """Upgrade over existing rows, compare with the models, then downgrade."""
     for name in ("0001_create_cards_table.py", "0002_create_users_table.py",
@@ -65,8 +73,13 @@ def check_round_trip(test, connection):
     for _ in range(2):  # A downgrade leaves the database ready to upgrade again.
         run(connection, revision.upgrade)
         test.assertEqual(set(inspect(connection).get_table_names()), tables | NEW_TABLES)
-        run(connection, newer.upgrade)  # The models describe the newest revision.
+        run(connection, newer.upgrade)
+        later = later_migrations("0006")  # The models describe the newest revision.
+        for each in later:
+            run(connection, each.upgrade)
         test.assertEqual(compare_metadata(MigrationContext.configure(connection), Base.metadata), [])
+        for each in reversed(later):
+            run(connection, each.downgrade)
         run(connection, newer.downgrade)
         test.assertEqual([connection.execute(text(q)).all() for q in queries], before)
         test.assertEqual(connection.scalar(text("SELECT set_id FROM cards")), None)

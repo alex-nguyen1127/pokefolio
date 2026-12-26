@@ -18,7 +18,8 @@ from sqlalchemy.orm import Session
 
 from app.cards.types import CardDetail, CardSummary, SearchQuery
 from app.models import (
-    Card, CardApiCache, CardExternalId, CardPriceRecord, CardSet, CardSetExternalId,
+    Card, CardApiCache, CardExternalId, CardPriceHistory, CardPriceRecord, CardSet,
+    CardSetExternalId,
 )
 
 MAX_SEARCH_ENTRIES = 200
@@ -184,8 +185,26 @@ def save_detail(session: Session, provider: str, card_id: str, detail: CardDetai
         card.checked_provider = provider
         session.execute(delete(CardPriceRecord).where(CardPriceRecord.card_id == card_id))
         session.add_all(CardPriceRecord(card_id=card_id, **vars(price)) for price in detail.prices)
+        _record_history(session, card_id, detail, now)
 
     _write(session, work)
+
+
+def _record_history(session: Session, card_id: str, detail: CardDetail, now: datetime) -> None:
+    """Add this check's market prices; earlier rows are never changed or removed.
+
+    A printing seen before but absent now gets a null, so its old price is not carried forward.
+    """
+    found = {(price.source, price.currency, price.printing): (price.market, price.updated_at)
+             for price in detail.prices}
+    for key in session.execute(
+            select(CardPriceHistory.source, CardPriceHistory.currency, CardPriceHistory.printing)
+            .where(CardPriceHistory.card_id == card_id).distinct()):
+        found.setdefault(tuple(key), (None, None))
+    session.add_all(CardPriceHistory(
+        card_id=card_id, source=source, currency=currency, printing=printing,
+        market=market, updated_at=updated_at, saved_at=now,
+    ) for (source, currency, printing), (market, updated_at) in found.items())
 
 
 def _fold(expression):
