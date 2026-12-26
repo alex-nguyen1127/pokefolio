@@ -163,9 +163,32 @@ Hydrated protected tabs receive data-free auth-change notifications and revalida
 against FastAPI, including in the background. Focus, visibility return and
 persisted pageshow are additional fallbacks; there is no polling or saved auth
 state. No universal instant synchronization or browser-history erasure is claimed.
-The server key includes a fresh non-token snapshot nonce so even same-user
-revalidation replaces stale client state. Child content is hidden during identity
-changes until a fresh keyed server subtree arrives.
+The server key includes a fresh non-token snapshot nonce, so a new server
+validation replaces the earlier client subtree, even for the same user. A tab
+recheck that finds the same user does not ask for one: it keeps the page and what
+was typed. Child content is hidden during identity changes until a fresh keyed
+server subtree arrives.
+
+### Pages shown again
+
+Next keeps left pages in the DOM and can show them again, or rebuild one from a
+payload it kept, without asking the server. `DashboardShell`, through
+`useProtectedSession`, treats a server validation as good for one showing. When a
+page is shown again (Back/Forward, a link, a rebuilt page), or the tab or document
+is left (`visibilitychange` to hidden, `pagehide`), the page is hidden before it
+can be painted. It is shown only after a new `/auth/me` succeeds for the same
+user, and removed if the check fails or the identity changes. Hidden content stays
+in the DOM during a check, so this is a display gate, not erasure.
+
+A new protected page gets this by rendering inside `AuthProvider` and
+`DashboardShell`, as `AuthenticatedDashboard` and `AuthenticatedCards` do.
+Protected content rendered outside the shell is not covered. `test:protected`
+checks that pages in `(protected)` and `(cards)` use one of those two gates. A new
+route group must be added to that test.
+
+The sign-in and registration submit buttons are disabled until the form is
+interactive, so an early click cannot submit natively and lose what was typed.
+These forms and sign-out unlock when a page that had succeeded is left.
 
 The React DOM/jsdom navigation suite mocks Next APIs and Fetch. The extended live
 HTTP dashboard suite checks cookie deletion/revocation, rejected token replay,

@@ -1,4 +1,4 @@
-# Chromium authentication testing
+# Chromium browser testing
 
 Run from the repository root:
 
@@ -9,12 +9,13 @@ python3 -m venv backend/.venv
 backend/.venv/bin/python -m pip install -r backend/requirements-dev.txt
 npx playwright install chromium
 
-# Full suite: 16 authentication scenarios plus the public smoke test
+# Full suite: 16 authentication and 16 card scenarios plus the public smoke test
 npm run test:e2e
 npm run test:e2e -- --production
 
 # Individual scenarios, always with isolated services
 npm run test:e2e -- --grep auth-12
+npm run test:e2e -- --grep cards-
 npm run test:e2e -- --production --grep auth-15
 npm run test:e2e -- --grep 'public pages'
 ```
@@ -44,6 +45,32 @@ Playwright invocation without its isolation manifest fails safely.
 | auth-14 | Safe query return, external/protocol-relative/encoded targets, authenticated redirect | Existing safeReturnPath and real server/client redirects |
 | auth-15 | Verification outage, login/logout service errors and successful retry | Controlled 503s from the test-only ASGI harness; successful auth remains real |
 | auth-16 | Lost logout response after real revocation; safe error and 401 retry | route.fetch commits real logout, then route.abort blocks delivery |
+
+### Card pages (`cards.spec.ts`)
+
+Card data comes from a synthetic provider (`scripts/e2e_cards.py`) registered
+only in the disposable backend. The runner sets the image host to
+`images.example.test`; the specs answer those images themselves and abort, then
+fail on, any other external request.
+
+| ID | Coverage | Backend/fault source |
+| --- | --- | --- |
+| cards-01 | Signed-out search and card addresses return after login with their query; Browse cards navigation | Real pages, session gate and backend |
+| cards-02 | Submit-only search, pages, filters, searchable set list, reload, Back/Forward, page past the end | Real backend with synthetic cards |
+| cards-03 | Card details, prices, source, date and notes; back link and browser Back restore the search | Real backend with synthetic cards |
+| cards-04 | Missing, failed and unexpected-host images; no price; unknown card | Real 404 from the backend; image answers supplied by the spec |
+| cards-05 | Outage, retry, failed set list, out-of-order responses, stale and incomplete results | Intercepted `/api/cards` responses |
+| cards-06 | Session revoked while browsing returns to the same search and page | Guarded SQL fixture and real 401 |
+| cards-07 | Keyboard use and a 360px screen without sideways scrolling | Real backend with synthetic cards |
+| cards-08 | Sign-out on a card page, then Back, shows no card or account content | Real logout and backend |
+| cards-09 | Signed-out HTML and RSC requests get a login redirect and no page content | Real pages and session gate |
+| cards-10 | Returning to the tab hides the page while rechecking, then keeps text, focus, scroll and results; a revoked session removes it | Real session check, delayed by the spec |
+| cards-11 | Sign-out in another tab while a session check is in flight never shows the page again | Real /me answer taken before the sign-out and delivered after it |
+| cards-12 | Back or a link to a kept dashboard or card page after revocation or during an outage exposes nothing, in any frame | Guarded SQL fixture; 503 supplied by the spec |
+| cards-13 | Back from the home page after signing out in another tab exposes no dashboard, search or card page | Real logout and history |
+| cards-14 | A page shown again (Back, Forward, tab and document events, rebuilt from Next's cache) stays hidden until checked | Real session check, delayed by the spec; events dispatched |
+| cards-15 | Registration, sign-in and sign-out work again when returned to in the same tab | Real backend and sessions |
+| cards-16 | Sign-in and registration cannot submit before they are interactive; early typing is kept | Scripts delayed by the spec |
 
 The pending gates fabricate no successful responses. The lost-response scenario
 is explicitly network interception, not a physical network outage. Playwright's
@@ -142,10 +169,12 @@ hydration and navigation. Intercepted and injected cases are identified above.
   blocking-route configuration, not disabled auth/CSRF checks, a console filter,
   or skipped assertions. Suspense and no-store validation remain.
 - Hydrated dashboard tabs previously retained another tab's old authentication
-  snapshot. A data-free BroadcastChannel notification triggers fresh /me and
-  server validation, including in background tabs. The sender excludes itself;
-  subscriptions close on unmount/Strict Mode replay. Focus, visibility return and
-  persisted pageshow are additional event-driven fallbacks, with no polling.
+  snapshot. A data-free BroadcastChannel notification triggers a fresh /me,
+  including in background tabs. A server validation (a page refresh) follows only
+  if the answer is not the same user already on screen. The sender excludes itself;
+  subscriptions close when the page is hidden or unmounted. Focus, visibility
+  return and persisted pageshow also check, with no polling. A page that is left
+  or shown again stays hidden until such a check succeeds.
 - A refreshed same-user server page could reuse a cached signed-out/error Context
   because the provider key contained only identity. A new per-validation nonce
   now remounts the protected provider even for the same identity. It is generated

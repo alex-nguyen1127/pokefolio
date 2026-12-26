@@ -22,6 +22,14 @@ def session_cookie_secure(hostname: str | None) -> bool:
     return False
 
 
+def card_setting(name: str, default: int, maximum: int) -> int:
+    """Read a positive whole-number card setting."""
+    value = int(os.getenv(name, str(default)))
+    if not 1 <= value <= maximum:
+        raise ValueError(f"{name} is out of range")
+    return value
+
+
 def parse_origin(value: str) -> tuple[str, str, int]:
     """Parse one serialized HTTP(S) origin, rejecting URL components and lists."""
     if not value.isascii() or not re.fullmatch(

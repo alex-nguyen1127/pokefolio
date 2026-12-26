@@ -22,7 +22,12 @@ export type AuthContextValue = AuthState & {
   /** Failures reject with ApiError; form submission state belongs to the caller. */
   login(credentials: LoginCredentials): Promise<void>;
   logout(): Promise<void>;
-  refreshSession(): Promise<void>;
+  /** Resolves with the verified user, or null if signed out or superseded. */
+  refreshSession(): Promise<User | null>;
+  /** Forgets the identity until a new answer, and discards any check in flight. */
+  suspend(): void;
+  /** The server validation this provider was mounted with, if any. */
+  snapshot: InitialAuthState | undefined;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -45,6 +50,7 @@ export function AuthProvider({ children, initialState }: {
   initialState?: InitialAuthState;
 }) {
   const [state, setState] = useState<AuthState>(initialState ?? loading);
+  const [snapshot] = useState(initialState);
   const current = useRef(state);
   const initial = useRef(initialState);
   const mounted = useRef(false);
@@ -80,11 +86,13 @@ export function AuthProvider({ children, initialState }: {
       const user = await getCurrentUser({ signal: controller.signal });
       if (mounted.current && revision.current === ticket) {
         publish({ status: "authenticated", user, error: null });
+        return user;
       }
+      return null;
     } catch (cause) {
       const error = normalizeError(cause);
       if (mounted.current && revision.current === ticket) {
-        if (isUnauthorized(error)) { publish(signedOut); return; }
+        if (isUnauthorized(error)) { publish(signedOut); return null; }
         publish({ status: "error", user: previousUser, error });
       }
       throw error;
@@ -92,6 +100,13 @@ export function AuthProvider({ children, initialState }: {
       if (read.current === controller) read.current = null;
     }
   }, [assertAvailable, invalidateRead, publish]);
+
+  const suspend = useCallback(() => {
+    // A sign-in or sign-out in flight still publishes its own result.
+    if (!mutating.current) invalidateRead();
+    // A new object, so consumers render again even if a check was already running.
+    publish({ ...loading });
+  }, [invalidateRead, publish]);
 
   const login = useCallback(async (credentials: LoginCredentials) => {
     assertAvailable();
@@ -155,8 +170,8 @@ export function AuthProvider({ children, initialState }: {
     };
   }, [invalidateRead, refreshSession]);
 
-  const value = useMemo<AuthContextValue>(() => ({ ...state, login, logout, refreshSession }),
-    [state, login, logout, refreshSession]);
+  const value = useMemo<AuthContextValue>(() => ({ ...state, login, logout, refreshSession, suspend, snapshot }),
+    [state, login, logout, refreshSession, suspend, snapshot]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

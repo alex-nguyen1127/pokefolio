@@ -11,20 +11,27 @@ have not been run.
 PokéFolio tracks a Pokémon card portfolio.
 
 - **Frontend:** Next.js 16 App Router, React 19, Tailwind 4 (`src/`). It has a
-  landing page, register, login, logout and a protected dashboard shell.
+  landing page, register, login, logout, a protected dashboard shell, a card
+  search page (`/dashboard/cards`) and a card page (`/dashboard/cards/[id]`).
+  The card pages are in the `(cards)` route group; each page checks the session
+  itself so sign-in returns to the same address.
 - **Proxy:** the browser calls only same-origin `/api/*`.
   `src/app/api/[[...path]]/route.ts` forwards to FastAPI and forces `no-store`.
 - **Backend:** FastAPI, SQLAlchemy 2, psycopg 3 (`backend/app/`).
   - `/health`, `/health/db`
   - `/auth/register`, `/auth/login`, `/auth/me`, `/auth/logout`
   - `/users/{id}/holdings` (GET), `/users/{id}/transactions` (GET, POST), owner only
+  - `/cards`, `/cards/sets`, `/cards/filters`, `/cards/{id}` (GET), signed in only
+- **Card data:** an external API behind a replaceable adapter (TCGdex by
+  default), cached and saved on demand. See [[card-provider-guide]].
 - **Database:** PostgreSQL 17 from `compose.yaml`, on `127.0.0.1:5432`. Alembic
-  migrations 0001-0004 create cards, users, transactions and sessions.
+  migrations 0001-0004 create cards, users, transactions and sessions; 0005 adds
+  card details, sets, external IDs, prices and the card cache.
 - **Security rules:** hashed session tokens in an HttpOnly cookie, a trusted
   Origin required on unsafe methods, 5 logins and 3 registrations per minute.
 
 The holdings and transaction APIs exist, but the dashboard UI does not use them
-yet. No API or migration adds cards, so the `cards` table needs separate seeding.
+yet. Cards are added when a signed-in user views search results.
 
 ## Install
 
@@ -36,6 +43,11 @@ python3 -m venv backend/.venv    # only if it is missing
 backend/.venv/bin/python -m pip install -r backend/requirements-dev.txt
 npx playwright install chromium
 ```
+
+Optional card settings: `CARD_API_PROVIDER` (`tcgdex`),
+`CARD_API_CALLS_PER_MINUTE` (60), `CARD_API_PAGE_SIZE` (24). No key is needed.
+The frontend's card image host is `NEXT_PUBLIC_CARD_IMAGE_HOST` (default in
+`next.config.ts`).
 
 The root `.env` needs `POSTGRES_PASSWORD` and `DATABASE_URL`.
 `POKEFOLIO_TEST_DATABASE_URL` is optional. Never copy their values into notes.
@@ -80,7 +92,7 @@ Run from the repository root unless noted. Counts are test functions in the sour
 | Suite | Command | Covers |
 | --- | --- | --- |
 | App runner | `npm run test:runner` | Stand-in servers and commands; no database |
-| Backend | `cd backend && .venv/bin/python -m unittest discover -s tests -v` | 107 tests, 3 of them PostgreSQL |
+| Backend | `cd backend && .venv/bin/python -m unittest discover -s tests -v` | 184 tests, 9 of them PostgreSQL |
 | API client | `npm run test:api` | 10 tests |
 | Auth provider | `npm run test:auth` | 15 tests |
 | Server session | `npm run test:session` | 16 tests |
@@ -88,10 +100,12 @@ Run from the repository root unless noted. Counts are test functions in the sour
 | Login form | `npm run test:login` | 21 tests |
 | Dashboard | `npm run test:dashboard` | 12 tests |
 | Navigation | `npm run test:navigation` | 19 tests |
+| Card pages | `npm run test:cards` | 34 tests |
+| Protected pages | `npm run test:protected` | 12 tests |
 | Proxy integration | `npm run test:proxy` | Live Next.js and FastAPI; port 3000 must be free |
 | Login integration | `npm run test:login:integration` | Live services |
 | Dashboard integration | `npm run test:dashboard:integration` | Live services |
-| Browser E2E | `npm run test:e2e` | 17 Chromium scenarios on `next dev` |
+| Browser E2E | `npm run test:e2e` | 33 Chromium scenarios on `next dev` |
 | Browser E2E, production build | `npm run test:e2e -- --production` | Same scenarios on `next build` and `next start` |
 
 Static checks: `npm run lint`, `npx tsc --noEmit`, `npm run build`.
@@ -101,9 +115,12 @@ Run the three integration runners and E2E one at a time. They temporarily modify
 
 ### PostgreSQL tests
 
-Three tests use real PostgreSQL: `test_transactions_postgres.py`,
-`test_registration_postgres.py`, and `PostgreSQLCurrentUserTests` in
-`test_current_user.py`.
+Nine tests use real PostgreSQL: `test_transactions_postgres.py`,
+`test_registration_postgres.py`, `test_cards_postgres.py`,
+`PostgreSQLCardMigrationTests` in `test_cards_migration.py`,
+`PostgreSQLCurrentUserTests` in `test_current_user.py`, two in
+`PostgreSQLCardEndpointTests` (`test_cards_acceptance.py`) and two in
+`PostgreSQLCacheWriteTests` (`test_cards_cache.py`).
 
 - `backend/README.md` calls them opt-in, but importing `app.db.session` loads the
   root `.env`. `POKEFOLIO_TEST_DATABASE_URL` is set there, so plain test
@@ -127,6 +144,8 @@ Three tests use real PostgreSQL: `test_transactions_postgres.py`,
 - Cleanup uses `addCleanup`; environment changes use `patch.dict`.
 - API tests use `TestClient` with `Origin: http://localhost:3000`.
 - Auth tests call `isolate_auth_rate_limit` from `rate_limit_helpers.py`.
+- Card tests use `card_fixtures.py`: `CardApiTestCase`, fake providers and
+  `block_network`. Automated tests never contact a card provider.
 - PostgreSQL tests use `skipUnless`, a database name check and a random schema.
 
 ### Frontend: `scripts/test_<area>.mjs`
@@ -153,8 +172,12 @@ Three tests use real PostgreSQL: `test_transactions_postgres.py`,
   `npm run test:e2e`; direct Playwright runs are refused.
 - Auth specs import `test` and `expect` from `auth-fixtures.ts` and use its `auth`
   helpers: `seed`, `login`, `dashboard`, `allow`, `flags`, `stage`.
-- Names look like `auth-NN description`. New scenarios are also listed in
-  `tests/e2e/README.md`.
+- Names look like `auth-NN description` or `cards-NN description`. New scenarios
+  are also listed in `tests/e2e/README.md`.
+- `cards.spec.ts` uses the synthetic provider in `scripts/e2e_cards.py` and
+  blocks external hosts.
+- Visited pages stay in the DOM, hidden. Scope locators to `main:visible` or use
+  role queries.
 - Expected browser errors must be declared with `auth.allow`; others fail the test.
 
 ### Everywhere

@@ -1,0 +1,345 @@
+"""Card search, filter choices and details, using whichever provider is configured."""
+
+from collections.abc import Callable
+from dataclasses import asdict
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+import json
+import unicodedata
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.cards import storage
+from app.cards.flight import SingleFlight
+from app.cards.provider import CardProvider
+from app.cards.registry import display_name
+from app.cards.types import (
+    CARD_TYPES, POKEMON_TYPES, CardSummary, Deadline, ProviderError, ProviderNotFound,
+    ProviderResponseError, ProviderSet, ProviderUnavailable, SearchQuery, SetCatalog,
+)
+from app.models import (
+    Card, CardExternalId, CardPriceRecord, CardSet, CardSetExternalId,
+)
+
+REQUEST_SECONDS = 10
+SEARCH_TTL = timedelta(hours=24)
+CATALOG_TTL = timedelta(days=7)
+CARD_TTL = timedelta(hours=24)
+SERIES_RETRY_AFTER = timedelta(minutes=5)
+MAX_MATCHES = 50_000
+
+
+class CardNotFoundError(Exception):
+    pass
+
+
+class UnknownSetError(Exception):
+    pass
+
+
+class CardsUnavailableError(Exception):
+    """The provider cannot be used and nothing is saved."""
+
+
+def normalize_text(text: str | None) -> str | None:
+    """Make equivalent searches identical: form, control characters, spacing, apostrophes."""
+    text = unicodedata.normalize("NFC", text or "").replace("’", "'").replace("‘", "'")
+    text = "".join(c if c.isprintable() else " " for c in text)
+    return " ".join(text.split()) or None
+
+
+class CardService:
+    """One instance per request; ``session`` must be idle."""
+
+    def __init__(
+        self, session: Session, provider_key: str, provider: CardProvider,
+        flights: SingleFlight, page_size: int,
+        clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    ) -> None:
+        self.session = session
+        self.key = provider_key
+        self.provider = provider
+        self.flights = flights
+        self.page_size = page_size
+        self.clock = clock
+        self.deadline = Deadline(REQUEST_SECONDS)
+
+    def _read(self, key: str) -> tuple[object, bool] | None:
+        return storage.read_cache(self.session, self.key, key, self.clock())
+
+    def _write(self, key: str, content: object, ttl: timedelta) -> None:
+        storage.write_cache(self.session, self.key, key, content, ttl, self.clock())
+
+    def _cached(self, key: str, fetch: Callable[[], object]) -> tuple[object, bool]:
+        """Return (content, stale) for weekly data; raise only if nothing is saved."""
+        entry = self._read(key)
+        if entry and entry[1]:
+            return entry[0], False
+
+        def load() -> object:
+            current = self._read(key)
+            if current and current[1]:
+                return current[0]
+            content = fetch()
+            self._write(key, content, CATALOG_TTL)
+            return content
+
+        try:
+            return self.flights.run((self.key, key), load, self.deadline.remaining()), False
+        except ProviderError:
+            if entry is None:
+                raise
+            return entry[0], True
+
+    def _catalog(self) -> tuple[SetCatalog, bool]:
+        def fetch() -> list:
+            sets = self.provider.list_sets(self.deadline).sets
+            storage.save_sets(self.session, self.key,
+                              [(s.external_id, s.name, s.order) for s in sets])
+            return [asdict(s) for s in sets]
+
+        content, stale = self._cached("sets", fetch)
+        return SetCatalog(tuple(ProviderSet(**item) for item in content)), stale
+
+    # Search
+
+    def search(self, *, text: str | None, set_id: str | None, rarity: str | None,
+               card_type: str | None, pokemon_type: str | None, page: int) -> dict:
+        external_set = None
+        if set_id:
+            with self.session.begin():
+                if self.session.get(CardSet, set_id) is None:
+                    raise UnknownSetError
+                external_set = self.session.scalar(select(CardSetExternalId.external_id).where(
+                    CardSetExternalId.provider == self.key, CardSetExternalId.set_id == set_id))
+        query = SearchQuery(text, external_set, rarity, card_type, pokemon_type)
+        if set_id and external_set is None:
+            return self._saved_page(query, set_id, page)
+
+        identity = json.dumps([(text or "").casefold(), external_set, rarity, card_type, pokemon_type])
+        key = "search:" + sha256(identity.encode()).hexdigest()
+        needed = page * self.page_size + 1
+        stale = incomplete = False
+        entry = self._read(key)
+        if entry and entry[1] and self._covers(entry[0], needed):
+            matches = entry[0]
+        else:
+            try:
+                matches = self.flights.run(
+                    (self.key, key), lambda: self._load_matches(key, query, needed),
+                    self.deadline.remaining())
+            except ProviderError:
+                entry = self._read(key)
+                if entry is None:
+                    return self._saved_page(query, set_id, page)
+                matches, fresh = entry
+                stale = not fresh
+                incomplete = not self._covers(matches, needed)
+
+        start = (page - 1) * self.page_size
+        cards = [CardSummary(**item) for item in matches["cards"][start:start + self.page_size]]
+        complete = matches["next_cursor"] is None
+        total = matches["total"]
+        if total is None and complete:
+            total = len(matches["cards"])
+        return {
+            "cards": self._save_page(cards), "page": page, "page_size": self.page_size,
+            "total": total,
+            "has_more": len(matches["cards"]) > page * self.page_size or not complete,
+            "stale": stale, "incomplete": incomplete, "data_source": display_name(self.key),
+        }
+
+    @staticmethod
+    def _covers(matches: dict, needed: int) -> bool:
+        return matches["next_cursor"] is None or len(matches["cards"]) >= needed
+
+    def _load_matches(self, key: str, query: SearchQuery, needed: int) -> dict:
+        """Fetch provider pages until the requested page is covered."""
+        entry = self._read(key)
+        if entry and entry[1] and self._covers(entry[0], needed):
+            return entry[0]
+        # Later pages keep the first page's expiry; they never extend it.
+        matches = entry[0] if entry and entry[1] else {
+            "cards": [], "total": None, "next_cursor": None,
+            "expires": (self.clock() + SEARCH_TTL).isoformat()}
+
+        def keep() -> None:
+            self._write(key, matches, datetime.fromisoformat(matches["expires"]) - self.clock())
+
+        cursor = matches["next_cursor"]
+        catalog = self._catalog()[0]
+        fetched = False
+        try:
+            while True:
+                result = self.provider.search(query, catalog, cursor, self.deadline)
+                fetched = True
+                matches["cards"].extend(asdict(card) for card in result.cards)
+                if result.next_cursor is not None and (
+                        result.next_cursor == cursor or len(matches["cards"]) > MAX_MATCHES):
+                    raise ProviderResponseError("Paging does not end")
+                cursor = matches["next_cursor"] = result.next_cursor
+                matches["total"] = result.total
+                if self._covers(matches, needed):
+                    break
+        except ProviderError:
+            # Keep pages already received, without replacing an older complete list.
+            if fetched and (entry is None or entry[1]):
+                keep()
+            raise
+        keep()
+        return matches
+
+    def _save_page(self, cards: list[CardSummary]) -> list[dict]:
+        """Save only the cards being viewed and return them with app IDs."""
+        set_ids = storage.save_sets(
+            self.session, self.key,
+            {(c.set_external_id, c.set_name, None) for c in cards}) if cards else {}
+        items = []
+        for card in cards:
+            set_id = set_ids[card.set_external_id]
+            card_id = storage.save_card(self.session, self.key, card, set_id)
+            with self.session.begin():
+                items.append(storage.card_item(self.session.get(Card, card_id)))
+        return items
+
+    def _saved_page(self, query: SearchQuery, set_id: str | None, page: int) -> dict:
+        matches = storage.search_saved(self.session, query, set_id)
+        if not matches:
+            raise CardsUnavailableError
+        start = (page - 1) * self.page_size
+        return {
+            "cards": matches[start:start + self.page_size], "page": page,
+            "page_size": self.page_size, "total": len(matches),
+            "has_more": len(matches) > page * self.page_size,
+            "stale": False, "incomplete": True, "data_source": display_name(self.key),
+        }
+
+    # Filter choices
+
+    def sets(self) -> dict:
+        try:
+            catalog, stale = self._catalog()
+        except ProviderError:
+            raise CardsUnavailableError from None
+
+        def fetch() -> dict:
+            # Listing series can take many calls, so do not repeat a failure at once.
+            failed = self._read("missing:series")
+            if failed and failed[1]:
+                raise ProviderUnavailable("Series recently failed")
+            try:
+                series = self.provider.list_series(self.deadline)
+            except ProviderError:
+                self._write("missing:series", True, SERIES_RETRY_AFTER)
+                raise
+            storage.save_series(self.session, self.key, series)
+            return series
+
+        incomplete = False
+        try:
+            series_stale = self._cached("series", fetch)[1]
+            stale = stale or series_stale
+        except ProviderError:
+            incomplete = True
+
+        with self.session.begin():
+            rows = dict(self.session.execute(
+                select(CardSetExternalId.external_id, CardSet)
+                .join(CardSet, CardSet.id == CardSetExternalId.set_id)
+                .where(CardSetExternalId.provider == self.key)
+            ).all())
+            items = [
+                {"id": rows[s.external_id].id, "name": rows[s.external_id].name,
+                 "series": rows[s.external_id].series}
+                for s in sorted(catalog.sets, key=lambda s: -s.order) if s.external_id in rows
+            ]
+        return {"sets": items, "stale": stale, "incomplete": incomplete}
+
+    def filters(self) -> dict:
+        incomplete = False
+        try:
+            rarities, stale = self._cached(
+                "filters", lambda: list(self.provider.list_filters(self.deadline).rarities))
+        except ProviderError:
+            with self.session.begin():
+                rarities = sorted(self.session.scalars(
+                    select(Card.rarity).where(Card.rarity.is_not(None)).distinct()),
+                    key=str.casefold)
+            if not rarities:
+                raise CardsUnavailableError from None
+            stale, incomplete = False, True
+        return {
+            "rarities": rarities, "categories": list(CARD_TYPES), "types": list(POKEMON_TYPES),
+            "stale": stale, "incomplete": incomplete,
+        }
+
+    # Card details
+
+    def _is_current(self, card_id: str) -> bool:
+        with self.session.begin():
+            checked = storage.utc(self.session.get(Card, card_id).checked_at)
+        return checked is not None and self.clock() - checked < CARD_TTL
+
+    def card(self, card_id: str) -> dict:
+        with self.session.begin():
+            if self.session.get(Card, card_id) is None:
+                raise CardNotFoundError
+            external_id = self.session.scalar(select(CardExternalId.external_id).where(
+                CardExternalId.provider == self.key, CardExternalId.card_id == card_id))
+        # A card not linked to this provider only ever shows its saved data.
+        stale = external_id is None
+        if external_id is not None and not self._is_current(card_id):
+            try:
+                self.flights.run(
+                    (self.key, "card", card_id), lambda: self._refresh(card_id, external_id),
+                    self.deadline.remaining())
+            except ProviderError:
+                stale = True
+        return self._detail(card_id, stale)
+
+    def _refresh(self, card_id: str, external_id: str) -> None:
+        if self._is_current(card_id):
+            return
+        # Remember a missing card for a day instead of asking again on every open.
+        missing = self._read(f"missing:{card_id}")
+        if missing and missing[1]:
+            raise ProviderNotFound
+        try:
+            detail = self.provider.get_card(external_id, self.deadline)
+        except ProviderNotFound:
+            self._write(f"missing:{card_id}", True, CARD_TTL)
+            raise
+        summary = detail.summary
+        if summary.external_id != external_id:
+            raise ProviderResponseError("A different card was returned")
+        set_id = storage.save_sets(
+            self.session, self.key,
+            [(summary.set_external_id, summary.set_name, None)])[summary.set_external_id]
+        storage.save_detail(self.session, self.key, card_id, detail, set_id, self.clock())
+
+    def _detail(self, card_id: str, stale: bool) -> dict:
+        with self.session.begin():
+            card = self.session.get(Card, card_id, populate_existing=True)
+            prices = self.session.scalars(
+                select(CardPriceRecord).where(CardPriceRecord.card_id == card_id)
+                .order_by(CardPriceRecord.source, CardPriceRecord.currency,
+                          CardPriceRecord.printing)
+            ).all()
+            source = card.checked_provider or self.session.scalar(
+                select(CardExternalId.provider).where(
+                    CardExternalId.card_id == card_id, CardExternalId.provider == self.key))
+            return storage.card_item(card) | {
+                "image_large_url": card.image_large_url,
+                "card_type": card.card_type,
+                "types": card.pokemon_types.strip("|").split("|") if card.pokemon_types else [],
+                "rarity": card.rarity, "hp": card.hp, "artist": card.artist,
+                "prices": [{
+                    "source": p.source, "currency": p.currency, "printing": p.printing,
+                    "low": p.low, "mid": p.mid, "high": p.high, "market": p.market,
+                    "updated_at": storage.utc(p.updated_at),
+                } for p in prices],
+                "last_checked_at": storage.utc(card.checked_at),
+                "data_source": display_name(source) if source else None,
+                "stale": stale,
+            }

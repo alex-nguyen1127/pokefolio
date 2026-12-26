@@ -6,6 +6,7 @@ from pathlib import Path
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
+from app.cards import gateway
 from app.db import session as database
 from app.db.base import Base
 from app.main import app
@@ -18,6 +19,14 @@ def forbid_development_database():
 
 
 database.get_session_factory = forbid_development_database
+
+
+# Nor may an integration or browser test ever reach a card provider.
+def forbid_card_provider():
+    raise RuntimeError("Live proxy tests must not contact a card provider")
+
+
+gateway.network_transport = forbid_card_provider
 path = Path(os.environ["POKEFOLIO_PROXY_TEST_DATABASE"])
 if path.exists() or not path.parent.name.startswith("pokefolio-proxy-"):
     raise RuntimeError("Refusing a preexisting or non-test database")

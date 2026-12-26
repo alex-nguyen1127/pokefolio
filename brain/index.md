@@ -5,3 +5,4 @@ Test baseline: [[test-baseline]]
 
 ## Features
 - App runner: [[app-runner-spec]], [[app-runner-build]], [[app-runner-test]]
+- API integration: [[api-integration-spec]], [[api-integration-build]], [[api-integration-test]], [[card-provider-guide]]
