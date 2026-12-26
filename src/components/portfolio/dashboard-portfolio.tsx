@@ -2,17 +2,17 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { getPortfolio, refreshPrices, type Portfolio, type Position } from "../../lib/api/portfolio";
 import { ApiError } from "../../lib/api/errors";
 import { day, money, printingName, profit } from "../../lib/portfolio/format";
 import {
-  SORTS, dashboardPath, dashboardQuery, holdingPath, parseDashboard, type DashboardState, type Sort,
+  SORTS, dashboardPath, dashboardQuery, itemPath, parseDashboard, type DashboardState, type Kind, type Sort,
 } from "../../lib/portfolio/view";
 import { CardImage } from "../cards/card-image";
 import { useSignInRedirect } from "../cards/use-card-request";
 import { fieldClass, linkClass, primaryButton, secondaryButton } from "../cards/styles";
-import { Facts, LoadError, Pager, panelClass, useOwnerId } from "./shared";
+import { Facts, KindSwitch, LoadError, Pager, SealedBadge, panelClass, useOwnerId } from "./shared";
 import { usePortfolioRequest } from "./use-portfolio-request";
 
 // Once this document has seen holdings, the server's "nothing yet" is out of date.
@@ -22,12 +22,12 @@ function priceNote(item: Position): string {
   return item.market_price === null ? "Unavailable" : `${money(item.market_price)} as of ${day(item.price_updated_at)}`;
 }
 
-function Empty() {
+function Empty({ kind }: { kind?: Kind }) {
   return (
     <section aria-labelledby="portfolio-empty-heading" className="mt-9 rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center sm:px-10">
       <h2 id="portfolio-empty-heading" className="text-xl font-semibold tracking-tight">Your portfolio starts here</h2>
-      <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-slate-600">You don’t own any cards yet. Find a card and record your first purchase.</p>
-      <p className="mt-5"><Link href="/dashboard/cards" prefetch={false} className={linkClass}>Find cards to add</Link></p>
+      <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-slate-600">{kind === "sealed" ? "You don’t own any sealed products. Find one and record a purchase." : kind === "card" ? "You don’t own any cards. Find a card and record a purchase." : "You don’t own any cards or sealed products. Find one and record a purchase."}</p>
+      <p className="mt-5"><Link href={kind === "sealed" ? "/dashboard/cards?kind=sealed" : "/dashboard/cards"} prefetch={false} className={linkClass}>{kind === "sealed" ? "Find sealed products to add" : "Find cards to add"}</Link></p>
     </section>
   );
 }
@@ -49,23 +49,27 @@ function Totals({ totals }: { totals: Portfolio["totals"] }) {
 }
 
 function Holdings({ holdings }: { holdings: Position[] }) {
-  const key = (item: Position) => `${item.card_id} ${item.printing ?? ""}`;
+  const key = (item: Position) => `${item.card_id ?? `sealed ${item.sealed_product_id}`} ${item.printing ?? ""}`;
   const name = (item: Position) =>
-    <Link href={holdingPath(item.card_id)} prefetch={false} className={linkClass}>{item.card_name}</Link>;
+    <Link href={itemPath(item)} prefetch={false} className={linkClass}>{item.card_name}</Link>;
+  const sealed = (item: Position) => item.kind === "sealed";
+  const about = (item: Position) => sealed(item) ? <><SealedBadge />{item.set_name}</> : <>{item.set_name} · #{item.card_number}</>;
+  const form = (item: Position) => sealed(item) ? item.product_type ?? "Sealed" : printingName(item.printing);
+  const mixed = holdings.some(sealed);
   return (
     <>
       <div className="mt-5 hidden overflow-x-auto rounded-2xl border border-slate-200 bg-white lg:block">
         <table className="w-full text-left text-sm">
           <caption className="sr-only">Your holdings</caption>
           <thead className="border-b border-slate-200 text-xs text-slate-500">
-            <tr>{["Card", "Printing", "Quantity", "Average cost", "Cost", "Market price", "Value", "Unrealized profit"].map(label =>
+            <tr>{[mixed ? "Item" : "Card", mixed ? "Printing or type" : "Printing", "Quantity", "Average cost", "Cost", "Market price", "Value", "Unrealized profit"].map(label =>
               <th key={label} scope="col" className="px-3 py-3 font-medium">{label}</th>)}</tr>
           </thead>
           <tbody>
             {holdings.map(item => (
               <tr key={key(item)} className="border-b border-slate-100 align-top last:border-0">
-                <th scope="row" className="px-3 py-3 font-normal">{name(item)}<span className="block text-xs text-slate-600">{item.set_name} · #{item.card_number}</span></th>
-                <td className="px-3 py-3">{printingName(item.printing)}</td>
+                <th scope="row" className="px-3 py-3 font-normal">{name(item)}<span className="block text-xs text-slate-600">{about(item)}</span></th>
+                <td className="px-3 py-3">{form(item)}</td>
                 <td className="px-3 py-3">{item.quantity}</td>
                 <td className="px-3 py-3">{money(item.average_cost)}</td>
                 <td className="px-3 py-3">{money(item.cost)}</td>
@@ -84,7 +88,7 @@ function Holdings({ holdings }: { holdings: Position[] }) {
               <div className="w-14 shrink-0"><CardImage url={item.image_url} alt="" /></div>
               <div className="min-w-0">
                 <h3 className="break-words">{name(item)}</h3>
-                <p className="text-xs leading-5 text-slate-600">{item.set_name} · #{item.card_number} · {printingName(item.printing)}</p>
+                <p className="wrap-anywhere text-xs leading-5 text-slate-600">{about(item)} · {form(item)}</p>
               </div>
             </div>
             <div className="mt-3">
@@ -158,7 +162,9 @@ export function DashboardPortfolio({ initiallyEmpty = false }: { initiallyEmpty?
   const userId = useOwnerId();
   const state = parseDashboard(useSearchParams());
   const path = dashboardPath(state);
-  const load = useCallback((query: string, options: { signal: AbortSignal }) => getPortfolio(userId, query, options), [userId]);
+  // The answer says which view it is of, so totals never show under another's name.
+  const load = useCallback((query: string, options: { signal: AbortSignal }) =>
+    getPortfolio(userId, query, options).then(data => ({ kind: new URLSearchParams(query).get("kind") ?? undefined, data })), [userId]);
   const request = usePortfolioRequest(dashboardQuery(state), load);
   const [signedOut, setSignedOut] = useState<ApiError>();
   useSignInRedirect(request.error?.status === 401 ? request.error : signedOut, path);
@@ -177,7 +183,7 @@ export function DashboardPortfolio({ initiallyEmpty = false }: { initiallyEmpty?
   const setId = useId();
   const sortId = useId();
   const orderId = useId();
-  const data = request.error ? undefined : request.data;
+  const data = request.error || request.data?.kind !== state.kind ? undefined : request.data?.data;
   useEffect(() => { if (data?.owned_count) seenHoldings = true; }, [data]);
 
   // Actions read the address: a pushState may not have rendered yet.
@@ -203,16 +209,22 @@ export function DashboardPortfolio({ initiallyEmpty = false }: { initiallyEmpty?
     heading.current?.focus();
   }
 
-  if (!request.data && !request.error && initiallyEmpty && !seenHoldings) return <Empty />;
-  if (request.error) return <LoadError error={request.error} retry={request.reload} returnTo={path} />;
-  if (!data) return <p role="status" className="mt-8 text-sm text-slate-600">Loading your portfolio…</p>;
+  if (!request.data && !request.error && initiallyEmpty && !seenHoldings && !state.kind) return <Empty />;
+  // The switch stays in one place, so that it keeps the focus while the view loads.
+  const view = (body: ReactNode, choice = true) => (
+    <>
+      {choice && <KindSwitch value={state.kind} choose={kind => go({ kind, set: "" })} />}
+      {body}
+    </>
+  );
+  if (request.error) return view(<LoadError error={request.error} retry={request.reload} returnTo={path} />, Boolean(state.kind));
+  if (!data) return view(<p role="status" className="mt-8 text-sm text-slate-600">Loading your portfolio…</p>, Boolean(state.kind || request.data));
   if (data.owned_count === 0) {
-    return (
+    return view(
       <>
-        {Number(data.totals.realized_profit) !== 0 && <p className="mt-6 text-sm">Realized profit from past sales: <strong>{profit(data.totals.realized_profit)}</strong></p>}
-        <Empty />
-      </>
-    );
+        {Number(data.totals.realized_profit) !== 0 && <p className="mt-6 text-sm">{state.kind === "card" ? "Realized profit from past sales" : "Realized profit so far"}: <strong>{profit(data.totals.realized_profit)}</strong></p>}
+        <Empty kind={state.kind} />
+      </>, Boolean(state.kind || Number(data.totals.realized_profit) !== 0));
   }
 
   const pages = Math.max(1, Math.ceil(data.total / data.page_size));
@@ -220,13 +232,15 @@ export function DashboardPortfolio({ initiallyEmpty = false }: { initiallyEmpty?
     data.total === 0 ? "No holdings match your search." :
     state.page > pages ? `There are no results on page ${state.page}.` :
     `Page ${state.page} of ${pages} · ${data.total} ${data.total === 1 ? "holding" : "holdings"}`;
-  return (
+  return view(
     <>
       <Totals totals={data.totals} />
-      <Refresh userId={userId} done={error => {
+      {state.kind !== "sealed" && <Refresh userId={userId} done={error => {
         if (error?.status === 401) setSignedOut(error);
         else request.reload();
-      }} />
+      }} />}
+      {(state.kind === "sealed" || data.holdings.some(item => item.kind === "sealed")) &&
+        <p className="mt-3 text-sm text-slate-600">Sealed prices update daily; each shows its own date.</p>}
 
       <section aria-label="Holdings" aria-busy={request.loading} className="mt-9">
         <h2 ref={heading} tabIndex={-1} className="rounded text-xl font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-emerald-700">Holdings</h2>
@@ -265,6 +279,5 @@ export function DashboardPortfolio({ initiallyEmpty = false }: { initiallyEmpty?
         {data.holdings.length > 0 && <Holdings holdings={data.holdings} />}
         {!request.loading && data.total > 0 && <Pager page={state.page} pages={pages} turn={turn} />}
       </section>
-    </>
-  );
+    </>);
 }

@@ -43,6 +43,20 @@ Prices are saved while the app runs, so history starts when the app first saved
 one. It needs database migration `0007`. Run `npm run test:analytics` for the
 page tests.
 
+## Sealed products
+
+`/dashboard/cards` shows All, Cards or Sealed (`?kind=`). A sealed product has a
+page at `/dashboard/sealed/<id>` with Buy, Sell and Opened, and a holding page at
+`/dashboard/holdings/sealed/<id>` with its openings and the cards pulled from
+them. The dashboard, history and analytics have the same All, Cards and Sealed
+switch. Sealed prices update once a day while the app runs with
+`POKEFOLIO_DAILY_PRICES=true`.
+
+Sealed images load from one more HTTPS host, set by
+`NEXT_PUBLIC_SEALED_IMAGE_HOST` (default in `next.config.ts`), with the same rules
+as the card host, including rebuilding after a change. The database needs
+migration `0008`. Run `npm run test:sealed` for the page tests.
+
 ## Local development
 
 Install frontend dependencies with `npm ci`. Set up the backend virtual
@@ -108,6 +122,7 @@ npx tsc --noEmit
 npm run build
 npm run test:cards
 npm run test:analytics
+npm run test:sealed
 npm run test:proxy
 ```
 

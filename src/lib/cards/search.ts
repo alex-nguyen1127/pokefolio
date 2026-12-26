@@ -1,6 +1,8 @@
 /** Card search state as it appears in page addresses and API queries. */
 export type CardSearchState = {
   q: string; set: string; rarity: string; category: string; type: string; page: number;
+  /** "card" shows cards only. Left out for the page showing cards and sealed products. */
+  kind?: "card";
 };
 
 export const CARDS_PATH = "/dashboard/cards";
@@ -37,6 +39,7 @@ export function parseSearch(source: SearchParamsSource): CardSearchState {
     q: clean(read("q"), "q"), set: clean(read("set"), "set"), rarity: clean(read("rarity"), "rarity"),
     category: clean(read("category"), "category"), type: clean(read("type"), "type"),
     page: Math.min(MAX_PAGE, Math.max(1, number)),
+    ...(read("kind") === "card" ? { kind: "card" as const } : {}),
   };
 }
 
@@ -51,7 +54,8 @@ export function searchQuery(state: CardSearchState): string {
 }
 
 function withQuery(path: string, state: CardSearchState): string {
-  const query = searchQuery(state);
+  // The view is part of the address, never of the card API's query.
+  const query = [state.kind ? "kind=card" : "", searchQuery(state)].filter(Boolean).join("&");
   return query ? `${path}?${query}` : path;
 }
 

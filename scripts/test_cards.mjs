@@ -22,6 +22,8 @@ for (const file of ['lib/auth/events.ts', 'lib/auth/types.ts', 'lib/auth/server.
   'components/dashboard/use-protected-session.ts', 'components/dashboard/dashboard-shell.tsx', 'components/dashboard/dashboard-loading.tsx', 'components/dashboard/session-error.tsx',
   'components/cards/authenticated-cards.tsx', 'components/cards/card-search.tsx', 'components/cards/card-detail.tsx', 'components/cards/card-image.tsx',
   'components/cards/use-card-request.ts', 'components/cards/styles.ts', 'app/(cards)/error.tsx', 'app/(protected)/error.tsx',
+  'components/sealed/catalog.tsx', 'components/portfolio/shared.tsx', 'components/portfolio/use-portfolio-request.ts',
+  'lib/api/sealed.ts', 'lib/sealed/search.ts', 'lib/portfolio/format.ts',
   'app/(cards)/dashboard/cards/page.tsx', 'app/(cards)/dashboard/cards/[id]/page.tsx']) {
   const source = await readFile(`src/${file}`, 'utf8');
   const output = ts.transpileModule(source, { compilerOptions: {

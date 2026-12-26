@@ -20,6 +20,10 @@ PokéFolio tracks a Pokémon card portfolio.
   the card page has Buy and Sell. `src/proxy.ts` passes the dashboard's query to
   its session gate so sign-in returns to the same view. See
   [[portfolio-dashboard-build]].
+  Sealed products share `/dashboard/cards` (All, Cards, Sealed; `?kind=`), and have
+  `/dashboard/sealed/[id]` in `(cards)` and `/dashboard/holdings/sealed/[id]` in
+  `(portfolio)`. Their code is in `src/components/sealed`, `src/lib/sealed` and
+  `src/lib/api/sealed.ts`.
   The card pages are in the `(cards)` route group; each page checks the session
   itself so sign-in returns to the same address.
 - **Proxy:** the browser calls only same-origin `/api/*`.
@@ -35,7 +39,7 @@ PokéFolio tracks a Pokémon card portfolio.
   - `/cards`, `/cards/sets`, `/cards/filters`, `/cards/{id}` (GET), signed in only
   - `/users/{id}/analytics/performance` and `/analytics/breakdown` (GET), owner
     only. See [[portfolio-analytics-build]]
-- **Sealed products:** the backend (part 1) is built; there are no pages yet.
+- **Sealed products:** backend and pages are built. Endpoints:
   `/sealed`, `/sealed/filters`, `/sealed/{id}`, `POST
   /users/{id}/portfolio/transactions`, `/users/{id}/portfolio/sealed/{id}` and
   `kind=card|sealed`. A daily copy of the sealed list runs under the same setting
@@ -66,7 +70,7 @@ backend/.venv/bin/python -m pip install -r backend/requirements-dev.txt
 npx playwright install chromium
 ```
 
-Optional card settings: `CARD_API_PROVIDER` (`tcgdex`),
+Optional card settings (sealed images use `NEXT_PUBLIC_SEALED_IMAGE_HOST`): `CARD_API_PROVIDER` (`tcgdex`),
 `CARD_API_CALLS_PER_MINUTE` (60), `CARD_API_PAGE_SIZE` (24). No key is needed.
 The frontend's card image host is `NEXT_PUBLIC_CARD_IMAGE_HOST` (default in
 `next.config.ts`).
@@ -117,7 +121,7 @@ Run from the repository root unless noted. Counts are test functions in the sour
 | Suite | Command | Covers |
 | --- | --- | --- |
 | App runner | `npm run test:runner` | Stand-in servers and commands; no database |
-| Backend | `cd backend && .venv/bin/python -m unittest discover -s tests -v` | 307 tests, 19 of them PostgreSQL |
+| Backend | `cd backend && .venv/bin/python -m unittest discover -s tests -v` | 319 tests |
 | API client | `npm run test:api` | 10 tests |
 | Auth provider | `npm run test:auth` | 15 tests |
 | Server session | `npm run test:session` | 16 tests |
@@ -129,10 +133,11 @@ Run from the repository root unless noted. Counts are test functions in the sour
 | Portfolio pages | `npm run test:portfolio` | 26 tests |
 | Analytics page | `npm run test:analytics` | 20 tests |
 | Protected pages | `npm run test:protected` | 12 tests |
+| Sealed pages | `npm run test:sealed` | 10 tests |
 | Proxy integration | `npm run test:proxy` | Live Next.js and FastAPI; port 3000 must be free |
 | Login integration | `npm run test:login:integration` | Live services |
 | Dashboard integration | `npm run test:dashboard:integration` | Live services |
-| Browser E2E | `npm run test:e2e` | 56 Chromium scenarios on `next dev` |
+| Browser E2E | `npm run test:e2e` | 60 Chromium scenarios on `next dev` |
 | Browser E2E, production build | `npm run test:e2e -- --production` | Same scenarios on `next build` and `next start` |
 
 Static checks: `npm run lint`, `npx tsc --noEmit`, `npm run build`.

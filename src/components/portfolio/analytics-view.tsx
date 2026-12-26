@@ -11,12 +11,12 @@ import {
   RANGES, RANKS, SPLITS, analyticsPath, parseAnalytics, performanceQuery, type AnalyticsState,
 } from "../../lib/analytics/view";
 import { money, printingName, profit } from "../../lib/portfolio/format";
-import { HISTORY_PATH, holdingPath } from "../../lib/portfolio/view";
+import { HISTORY_PATH, itemPath } from "../../lib/portfolio/view";
 import { useSignInRedirect } from "../cards/use-card-request";
 import { eyebrowClass, linkClass } from "../cards/styles";
 import { ChartTable } from "./analytics-table";
 import { Refresh } from "./dashboard-portfolio";
-import { Facts, LoadError, panelClass, useOwnerId } from "./shared";
+import { Facts, KindSwitch, LoadError, SealedBadge, panelClass, useOwnerId } from "./shared";
 import { usePortfolioRequest } from "./use-portfolio-request";
 
 const PerformanceCharts = lazy(() => import("./analytics-charts"));
@@ -37,7 +37,7 @@ function Switch<T extends string>({ label, options, value, choose }: {
   );
 }
 
-function Summary({ totals }: { totals: Breakdown["totals"] }) {
+function Summary({ totals, opened }: { totals: Breakdown["totals"]; opened?: string }) {
   const one = totals.unpriced_count === 1;
   return (
     <section aria-label="Summary" className={`mt-8 ${panelClass}`}>
@@ -45,7 +45,10 @@ function Summary({ totals }: { totals: Breakdown["totals"] }) {
         ["Portfolio value", money(totals.value)], ["Total cost", money(totals.total_cost)],
         ["Unrealized profit", profit(totals.unrealized_profit)], ["Realized profit", profit(totals.realized_profit)],
         ["Total profit", profit(totals.total_profit)],
+        ...(opened === undefined || Number(opened) === 0 ? [] : [["Opened cost", money(opened)] as const]),
       ]} />
+      {opened !== undefined && Number(opened) !== 0 &&
+        <p className="mt-4 text-sm leading-6 text-slate-600">Opened cost is what you spent on products you opened. It is already subtracted from realized profit.</p>}
       {totals.unpriced_count > 0 && (
         <p className="mt-4 text-sm leading-6 text-slate-600">
           {totals.unpriced_count} {one ? "holding has" : "holdings have"} no market price and {one ? "is" : "are"} left out of value and profit on {one ? "it" : "them"}. Cost of priced holdings: {totals.value === null ? "None priced" : money(totals.priced_cost)}.
@@ -77,7 +80,31 @@ function PerformanceSection({ data, failure, busy, range, choose }: {
 }
 
 function groupDetail(group: AllocationGroup): string {
+  if (group.kind === "sealed") return group.set_name ? `Sealed · ${group.set_name}` : "Sealed";
   return group.card_number === null ? "" : `${group.set_name} · #${group.card_number}`;
+}
+
+function KindSplit({ groups }: { groups: AllocationGroup[] }) {
+  return (
+    <section aria-label="Cards versus sealed" className={`mt-6 ${panelClass}`}>
+      <h2 className={headingClass}>Cards versus sealed</h2>
+      {groups.length === 0 ? <p className="mt-3 text-sm text-slate-600">No priced value to divide yet.</p> : (
+        <ul className="mt-3 space-y-3">
+          {groups.map(group => (
+            <li key={group.name} className="text-sm">
+              <div className="flex flex-wrap justify-between gap-x-4">
+                <span className="font-semibold">{group.name}</span>
+                <span>{group.percentage}% · {money(group.value)}</span>
+              </div>
+              <div aria-hidden="true" className="mt-1 h-3 rounded bg-slate-100">
+                <div className="h-3 rounded bg-emerald-700 forced-colors:bg-[CanvasText]" style={{ width: `${Number(group.percentage)}%` }} />
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
 }
 
 function AllocationSection({ groups, split, choose }: {
@@ -115,11 +142,15 @@ function AllocationSection({ groups, split, choose }: {
   );
 }
 
-function holdingName(item: { card_id: string; card_name: string; set_name: string; card_number: string; printing: string | null }) {
+const itemKey = (item: RankedHolding | Breakdown["sales"][number]) => `${item.card_id ?? `sealed ${item.sealed_product_id}`} ${item.printing ?? ""}`;
+
+function holdingName(item: RankedHolding | Breakdown["sales"][number]) {
   return (
     <>
-      <Link href={holdingPath(item.card_id)} prefetch={false} className={`break-words ${linkClass}`}>{item.card_name}</Link>
-      <span className="block text-xs text-slate-600">{item.set_name} · #{item.card_number} · {printingName(item.printing)}</span>
+      <Link href={itemPath(item)} prefetch={false} className={`break-words ${linkClass}`}>{item.card_name}</Link>
+      <span className="block wrap-anywhere text-xs text-slate-600">
+        {item.kind === "sealed" ? <><SealedBadge />{item.set_name} · {item.product_type}</> : <>{item.set_name} · #{item.card_number} · {printingName(item.printing)}</>}
+      </span>
     </>
   );
 }
@@ -136,7 +167,7 @@ function Ranked({ title, items, none }: { title: string; items: RankedHolding[];
       {items.length === 0 ? <p className="mt-2 text-sm text-slate-600">{none}</p> : (
         <ol aria-label={title} className="mt-2 space-y-3">
           {items.map(item => (
-            <li key={`${item.card_id} ${item.printing ?? ""}`} className="border-t border-slate-100 pt-2 text-sm">
+            <li key={itemKey(item)} className="border-t border-slate-100 pt-2 text-sm">
               {holdingName(item)}
               <p className="font-semibold">{profit(item.unrealized_profit)} · {percent(item.return_percentage)}</p>
               <p className="text-xs text-slate-600">Value {money(item.value)}, cost {money(item.cost)}</p>
@@ -173,7 +204,7 @@ function Sales({ sales }: { sales: Breakdown["sales"] }) {
       {sales.length === 0 ? <p className="mt-3 text-sm text-slate-600">No sales yet.</p> : (
         <ul className="mt-3 space-y-3">
           {sales.map(item => (
-            <li key={`${item.card_id} ${item.printing ?? ""}`} className="border-t border-slate-100 pt-2 text-sm">
+            <li key={itemKey(item)} className="border-t border-slate-100 pt-2 text-sm">
               {holdingName(item)}
               <p className="font-semibold">{profit(item.realized_profit)}</p>
               <p className="text-xs text-slate-600">{item.quantity_sold} sold, {item.quantity_owned} still owned</p>
@@ -185,12 +216,13 @@ function Sales({ sales }: { sales: Breakdown["sales"] }) {
   );
 }
 
-function NothingOwned() {
+function NothingOwned({ kind }: { kind?: "card" | "sealed" }) {
+  const sealed = kind === "sealed";
   return (
     <section aria-labelledby="analytics-empty-heading" className="mt-8 rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center sm:px-10">
       <h2 id="analytics-empty-heading" className={headingClass}>Your portfolio starts here</h2>
-      <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-slate-600">You don’t own any cards yet. Find a card and record your first purchase.</p>
-      <p className="mt-5"><Link href="/dashboard/cards" prefetch={false} className={linkClass}>Find cards to add</Link></p>
+      <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-slate-600">{sealed ? "You don’t own any sealed products. Find one and record a purchase." : kind === "card" ? "You don’t own any cards. Find a card and record a purchase." : "You don’t own any cards or sealed products. Find one and record a purchase."}</p>
+      <p className="mt-5"><Link href={sealed ? "/dashboard/cards?kind=sealed" : "/dashboard/cards"} prefetch={false} className={linkClass}>{sealed ? "Find sealed products to add" : "Find cards to add"}</Link></p>
     </section>
   );
 }
@@ -200,26 +232,31 @@ export function AnalyticsView() {
   const state = parseAnalytics(useSearchParams());
   const path = analyticsPath(state);
   const query = performanceQuery(state);
-  const loadBreakdown = useCallback((_: string, options: { signal: AbortSignal }) => getBreakdown(userId, options), [userId]);
+  const loadBreakdown = useCallback((key: string, options: { signal: AbortSignal }) =>
+    getBreakdown(userId, options, key === "card" || key === "sealed" ? key : undefined).then(data => ({ key, data })), [userId]);
   // The answer keeps its query, so one range is never shown under another's button.
   const loadPerformance = useCallback((key: string, options: { signal: AbortSignal }) =>
     getPerformance(userId, key, options).then(data => ({ key, data })), [userId]);
   // A holding without a printing never has a price, so refreshing cannot help if none has one.
   const loadPrintings = useCallback(async (key: string, options: { signal: AbortSignal }) => {
     if (key !== "check") return false;
+    let cards = false;
     for (let page = 1; ; page++) {
       const answer = await getPortfolio(userId, page === 1 ? "" : `page=${page}`, options);
-      if (answer.holdings.some(item => item.printing !== null)) return false;
-      if (page * answer.page_size >= answer.total) return answer.total > 0;
+      const found = answer.holdings.filter(item => item.kind !== "sealed");
+      if (found.some(item => item.printing !== null)) return false;
+      cards ||= found.length > 0;
+      if (page * answer.page_size >= answer.total) return cards;
     }
   }, [userId]);
-  const breakdown = usePortfolioRequest("breakdown", loadBreakdown);
+  const breakdownKey = state.kind ?? "breakdown";
+  const breakdown = usePortfolioRequest(breakdownKey, loadBreakdown);
   const performance = usePortfolioRequest(query, loadPerformance);
   const [signedOut, setSignedOut] = useState<ApiError>();
   const [askedForPrices, setAskedForPrices] = useState(false);
   // From the last answer whatever its range: it must not change while another range loads,
   // or the prices panel would go and stop a refresh that is running.
-  const noPriceYet = Boolean(breakdown.data?.owned_count) && performance.data?.data.first_price_date === null;
+  const noPriceYet = state.kind !== "sealed" && Boolean(breakdown.data?.data.owned_count) && performance.data?.data.first_price_date === null;
   const printings = usePortfolioRequest(noPriceYet ? "check" : "skip", loadPrintings);
   // Unknown until answered; if the check fails, refreshing is still offered.
   const needsPrinting = printings.error ? false : printings.loading ? undefined : printings.data;
@@ -240,26 +277,31 @@ export function AnalyticsView() {
     if (next !== analyticsPath(current)) window.history.pushState(null, "", next);
   }
 
-  const data = breakdown.data;
+  const data = breakdown.data?.key === breakdownKey ? breakdown.data.data : undefined;
   const series = performance.data?.key === query ? performance.data.data : undefined;
-  const traded = data && (data.owned_count > 0 || data.sales.length > 0);
+  // Openings are not sales, so only the server knows whether there is any history.
+  const traded = data && (data.owned_count > 0 || data.sales.length > 0 || data.has_history === true);
   return (
     <>
       <p className={eyebrowClass}>YOUR COLLECTION</p>
       <h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">Analytics</h1>
+      <KindSwitch value={state.kind} choose={kind => go({ kind })} />
       {error ? <LoadError error={error} retry={reload} returnTo={path} /> :
         !data ? <p role="status" className="mt-8 text-sm text-slate-600">Loading your analytics…</p> : (
         <>
-          {data.owned_count === 0 && <NothingOwned />}
+          {/* Alone when nothing was ever recorded; also above the history of what was sold. */}
+          {data.owned_count === 0 && (!traded || data.sales.length > 0) && <NothingOwned kind={state.kind} />}
+          {data.owned_count === 0 && traded && data.sales.length === 0 && <p className="mt-6 text-sm text-slate-600">You own nothing here now. These numbers come from what you recorded before.</p>}
           {traded && (
             <>
-              <Summary totals={data.totals} />
+              <Summary totals={data.totals} opened={data.opened_cost} />
+              {state.kind === "sealed" && <p className="mt-3 text-sm text-slate-600">Sealed prices update daily.</p>}
               {noPriceYet && needsPrinting === true && (
                 <section aria-label="Prices" className={`mt-6 ${panelClass}`}>
                   <p className="text-sm leading-6">A price needs a printing, and none of your holdings has one. To get prices, delete the purchase in <Link href={HISTORY_PATH} prefetch={false} className={linkClass}>History</Link> and record it again with its printing.</p>
                 </section>
               )}
-              {((noPriceYet && needsPrinting === false) || (askedForPrices && data.owned_count > 0 && needsPrinting !== true)) && (
+              {state.kind !== "sealed" && ((noPriceYet && needsPrinting === false) || (askedForPrices && data.owned_count > 0 && needsPrinting !== true)) && (
                 <section aria-label="Prices" className={`mt-6 ${panelClass}`}>
                   {noPriceYet && <p className="text-sm">No saved price yet. Refresh prices to start your history.</p>}
                   <Refresh userId={userId} done={failure => {
@@ -270,6 +312,7 @@ export function AnalyticsView() {
                 </section>
               )}
               <PerformanceSection data={series} failure={performance.error && <LoadError error={performance.error} retry={performance.reload} returnTo={path} />} busy={performance.loading} range={state.range} choose={range => go({ range })} />
+              {!state.kind && data.by_kind && (data.by_kind.some(group => group.name === "Sealed")) && <KindSplit groups={data.by_kind} />}
               <AllocationSection groups={data.allocation[state.split]} split={state.split} choose={split => go({ split })} />
               <RankingSection data={data} rank={state.rank} choose={rank => go({ rank })} />
               <Sales sales={data.sales} />

@@ -244,7 +244,7 @@ with `date`, `total_cost`, `priced_cost`, `realized_profit`, `value` and
 `tz` and uses current prices and every transaction, so it equals the dashboard.
 Ranges are calendar months. `all` is weekly past two years.
 
-`GET /users/{id}/analytics/breakdown`: `owned_count`; `totals` (the dashboard's,
+`GET /users/{id}/analytics/breakdown`: `owned_count`; `has_history` (any transaction of the kind); `totals` (the dashboard's,
 plus `total_cost` and `total_profit`); `allocation` with `set`, `card` and
 `rarity` lists of `id`, `name`, `set_name`, `card_number`, `value`,
 `percentage`; `best` and `worst`, each with `by_percentage` and `by_amount`

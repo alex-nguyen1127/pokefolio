@@ -301,7 +301,7 @@ def get_breakdown(session: Session, user_id: UUID, *, kind: str = "all") -> dict
         by_kind = _allocation(priced, lambda item: (
             item["kind"], {"card": "Cards", "sealed": "Sealed"}[item["kind"]], {}))
         return {
-            "owned_count": len(held), "totals": totals, "allocation": allocation,
+            "owned_count": len(held), "has_history": bool(rows), "totals": totals, "allocation": allocation,
             "by_kind": by_kind,
             "opened_cost": money(sum((item["opened_cost"] for item in positions), ZERO)),
             "best": _ranking(priced, 1), "worst": _ranking(priced, -1), "sales": sales,

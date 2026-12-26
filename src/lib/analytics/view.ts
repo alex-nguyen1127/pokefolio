@@ -7,6 +7,8 @@ export type AnalyticsState = {
   range: (typeof RANGES)[number][0];
   split: (typeof SPLITS)[number][0];
   rank: (typeof RANKS)[number][0];
+  /** Left out for cards and sealed products together. */
+  kind?: "card" | "sealed";
 };
 const STANDARD: AnalyticsState = { range: "1y", split: "set", rank: "percent" };
 
@@ -22,11 +24,16 @@ export function parseAnalytics(source: Source): AnalyticsState {
   };
   const pick = <K extends keyof AnalyticsState>(name: K, choices: readonly (readonly [AnalyticsState[K], string])[]) =>
     choices.find(([key]) => key === read(name))?.[0] ?? STANDARD[name];
-  return { range: pick("range", RANGES), split: pick("split", SPLITS), rank: pick("rank", RANKS) };
+  const kind = read("kind");
+  return {
+    range: pick("range", RANGES), split: pick("split", SPLITS), rank: pick("rank", RANKS),
+    ...(kind === "card" || kind === "sealed" ? { kind } : {}),
+  };
 }
 
 export function analyticsPath(state: AnalyticsState): string {
   const params = new URLSearchParams();
+  if (state.kind) params.set("kind", state.kind);
   for (const name of ["range", "split", "rank"] as const) {
     if (state[name] !== STANDARD[name]) params.set(name, state[name]);
   }
@@ -41,5 +48,5 @@ export function timeZone(): string {
 }
 
 export function performanceQuery(state: AnalyticsState, zone = timeZone()): string {
-  return new URLSearchParams({ range: state.range, tz: zone }).toString();
+  return new URLSearchParams({ range: state.range, tz: zone, ...(state.kind ? { kind: state.kind } : {}) }).toString();
 }

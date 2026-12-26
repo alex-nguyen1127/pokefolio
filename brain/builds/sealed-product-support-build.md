@@ -105,3 +105,79 @@ Box 22, Booster Pack 8, Booster Box 2. None were excluded as accessories.
 The full suite, lint, type check and build are run on the final code, in parallel
 and then one at a time. Each suite's exit code is in `/tmp/pf-sealed-verify.ZzVmeS/exit.txt`, with its log
 beside it.
+
+# Part 2 (frontend) and download fixes
+
+Spec: [[sealed-product-support-spec]]. Built 2026-12-26 on top of `9f803b7`, not
+committed or deployed.
+
+## What changed
+
+- New: `src/components/sealed/` (search views, product, holding, trading and
+  pulls), `src/lib/api/sealed.ts`, `src/lib/sealed/search.ts`, pages
+  `/dashboard/sealed/[id]` and `/dashboard/holdings/sealed/[id]`.
+- Changed: the All, Cards and Sealed switch and sealed rows on the search,
+  dashboard, history and analytics pages. `CardSearch` only gained a slot and keeps
+  its view on Clear. The server's empty-dashboard check now asks the combined
+  history, so a sealed-only portfolio is not shown as empty.
+- `next.config.ts`: `NEXT_PUBLIC_SEALED_IMAGE_HOST`, default the source's image
+  host (not verified against a live answer).
+- Tests: `scripts/test_sealed.mjs` (`npm run test:sealed`),
+  `tests/e2e/sealed.spec.ts` (portfolio-24 to 27 and 29 to 31; 28 is in `sealed-session.spec.ts`),
+  `backend/tests/test_sealed_download.py`.
+- Existing tests: `scripts/test_cards.mjs` compiles six more files, and
+  `tests/e2e/cards.spec.ts` waits for the sealed section before ending a session.
+
+## Daily download fixes (`backend/app/services/sealed_sync.py`)
+
+- Three failures in a row still end a round, but failed groups then go last and
+  back off (next round, then 2, 4, 8, 16, at most 24 hours). The first download is
+  finished once every group has been tried. A group's row reuses `request_count`
+  for failures in a row and `lease_until` for when it is due; no migration.
+- A group dated within a day of the update time keeps its saved release date, or
+  none. A set really released that day is affected only until the next update.
+- An update time before 2000 or over a day ahead counts as today's.
+- When another process holds the lease, the next round is when it ends.
+
+## Run
+
+```sh
+npm run test:sealed
+npm run test:e2e -- --grep "portfolio-(2[4-9]|3[01])"
+cd backend && .venv/bin/python -m unittest discover -s tests -p 'test_sealed_*.py'
+```
+
+The app needs migration `0008` and `npm run app:start`. Do not deploy from this note.
+
+## Decisions and limits
+
+- The switch is a set of radio buttons, so its "All" is not confused with the
+  analytics range button "All".
+- History names a pull's opening by reading the openings list; the backend is
+  unchanged apart from `has_history` below.
+- A pull's date starts at the opening's date and can be changed.
+- Allocation by set shows a card set and a sealed set separately when their names
+  were not matched by the backend.
+- Right after Back the page is rendered again from the server (existing session
+  gate behaviour), which can empty a box typed in within that moment.
+  portfolio-24 failed intermittently on this and now waits for the new page.
+
+Test counts after fix round 1: backend 320, sealed pages 16, browser 64 on `next dev` and on a
+production build.
+
+## Fix round 1 (tester defects 1 to 8)
+
+See [[sealed-product-support-test]] and [[sealed-product-support-spec]].
+
+1. Pull search has Previous and Next paging and a set filter.
+2. The breakdown answer has a new `has_history` field, so analytics keeps the
+   numbers when everything was opened. The start message alone means no
+   transactions in that view.
+3. The sealed preview returns to the whole card search after a lost session.
+4. Failed printings show a message and Retry; saving without a printing must be
+   chosen.
+5. Names wrap (`wrap-anywhere`) on the new and changed pages.
+6. Start message and realized profit wording fit each view.
+7. Openings are numbered; closing the pull form focuses the button that opened it.
+8. The sealed preview is a short row of one fixed height (it scrolls sideways on
+   narrow screens), with one box for loading, empty and failed.

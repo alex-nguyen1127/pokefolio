@@ -68,6 +68,7 @@ class Sale(ItemFields):
 
 class BreakdownResponse(BaseModel):
     owned_count: int
+    has_history: bool  # Any transaction of this kind, even with nothing owned now.
     totals: AnalyticsTotals
     allocation: Allocation
     by_kind: list[AllocationGroup]  # Cards versus sealed.

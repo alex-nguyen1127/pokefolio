@@ -5,12 +5,17 @@ group is saved in its own transaction, so a restart continues where it stopped,
 and no transaction is open while the provider is contacted. The request count and
 a lease are kept in the database, so the daily cap holds across restarts and only
 one process downloads at a time. Only error types are logged.
+
+A group that fails is remembered in its own row: how often in a row, and when it
+is due again. Groups that have not failed always go first, so that failing ones
+never stand in front of them.
 """
 
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 import logging
 from threading import Event, Thread
+from typing import NamedTuple
 from uuid import uuid4
 
 from sqlalchemy import case, delete, or_, select, update
@@ -34,7 +39,10 @@ DAILY_REQUESTS = 1000
 UPDATE_EVERY = timedelta(hours=24)  # The source publishes once a day.
 LEASE = timedelta(minutes=5)
 CALL_SECONDS = 30
-FAILURES_IN_A_ROW = 3
+FAILURES_IN_A_ROW = 3  # Ends the round; the next one starts with other groups.
+LONGEST_BACKOFF = timedelta(hours=24)
+CLOCK_SKEW = timedelta(days=1)
+OLDEST_STAMP = datetime(2000, 1, 1, tzinfo=timezone.utc)
 STOP_SECONDS = 2
 CALLS_PER_MINUTE = 300
 MAX_RESPONSE_BYTES = 10 * 1024 * 1024  # The largest group seen is under 2 MB.
@@ -48,6 +56,19 @@ def sealed_gateway() -> ProviderGateway:
 
 class _EndRound(Exception):
     """Stopping, the daily cap is reached or another process has taken over."""
+
+
+class _Group(NamedTuple):
+    published: str | None
+    modified: str | None
+    failures: int
+    retry_at: datetime | None
+
+
+def _refresh_date(group: SealedGroup, stamp: datetime) -> bool:
+    """Some old groups are dated with whatever day the data was last refreshed."""
+    return (group.released_on is not None
+            and abs((group.released_on - stamp.date()).days) <= 1)
 
 
 class SealedPriceSync:
@@ -80,20 +101,24 @@ class SealedPriceSync:
         while not self.wait(delay):
             delay = ROUND_SECONDS
             try:
-                self.run_round()
+                delay = self.run_round() or ROUND_SECONDS
             except Exception as error:  # The app carries on whatever goes wrong.
                 logger.warning("Sealed price update failed: %s", type(error).__name__)
 
     # One round
 
-    def run_round(self) -> None:
+    def run_round(self) -> float | None:
+        """Returns the seconds to wait before the next round, if sooner than usual."""
         key, provider = configured_sealed_provider(self.gateway)
         published = self._published(key)
-        # The next update cannot be out yet, so nothing is asked.
-        if published and self.clock() < datetime.fromisoformat(published) + UPDATE_EVERY:
+        # The next update cannot be out yet, so nothing is asked. A time well ahead of
+        # the clock is not believed. Subtracting cannot overflow, unlike adding.
+        if published and (-CLOCK_SKEW
+                          <= self.clock() - datetime.fromisoformat(published) < UPDATE_EVERY):
             return
         if not self._take_lease(key):
-            return
+            # Someone holds it, perhaps a process that was killed: look again when it ends.
+            return self._lease_seconds(key)
         self._asked = False
         try:
             self._update(key, provider, published)
@@ -103,7 +128,7 @@ class SealedPriceSync:
             self._release(key)
 
     def _update(self, key: str, provider, published: str | None) -> None:
-        stamp = self._request(key, provider.last_updated)
+        stamp = self._believable(self._request(key, provider.last_updated))
         newest = stamp.isoformat()
         if newest == published:
             return
@@ -111,34 +136,62 @@ class SealedPriceSync:
         if not groups:
             raise ProviderResponseError("No groups")
         done = self._done(key)
-        failed = in_a_row = 0
+        now = self.clock()
+
+        def failures(group):
+            return done[group.external_id].failures if group.external_id in done else 0
+
         # Newest first, so that the first download shows current sets early.
-        for group in sorted(groups, key=lambda g: (
-                g.released_on is not None, g.released_on or datetime.min.date(),
-                int(g.external_id) if g.external_id.isdigit() else 0), reverse=True):
-            saved_stamp, modified = done.get(group.external_id, (None, None))
-            if saved_stamp == newest:
-                continue
-            try:
-                products = None if modified == group.modified else self._request(
-                    key, provider.list_products, group.external_id)
-                prices = self._request(key, provider.list_prices, group.external_id)
-                self._save_group(key, group, stamp, products, prices)
-            except (_EndRound, ProviderBusy):
-                raise
-            except Exception as error:
-                logger.warning("Sealed update of a group failed: %s", type(error).__name__)
-                failed += 1
-                in_a_row += 1
-                if in_a_row >= FAILURES_IN_A_ROW:
-                    return
-            else:
-                in_a_row = 0
-        with self.open_session() as session, session.begin():
-            state = session.get(SealedSync, (key, ""))
-            state.synced_at = self.clock()  # Every group has been tried.
-            if not failed:
-                state.published = newest
+        newest_first = sorted(groups, key=lambda g: (
+            not _refresh_date(g, stamp) and g.released_on is not None,
+            g.released_on or datetime.min.date(),
+            int(g.external_id) if g.external_id.isdigit() else 0), reverse=True)
+        # Then those that failed, the longest overdue first.
+        order = sorted(newest_first, key=lambda g: (
+            (True, done[g.external_id].retry_at or now) if failures(g) else (False, now)))
+        tried = {group_id for group_id, row in done.items() if row.failures or row.published}
+        waiting = in_a_row = 0
+        try:
+            for group in order:
+                row = done.get(group.external_id)
+                if row and row.published == newest:
+                    continue
+                if row and row.retry_at and row.retry_at > self.clock():
+                    waiting += 1
+                    continue
+                try:
+                    modified = row.modified if row else None
+                    products = None if modified == group.modified else self._request(
+                        key, provider.list_products, group.external_id)
+                    prices = self._request(key, provider.list_prices, group.external_id)
+                    self._save_group(key, group, stamp, products, prices)
+                except (_EndRound, ProviderBusy):
+                    raise
+                except Exception as error:
+                    logger.warning("Sealed update of a group failed: %s", type(error).__name__)
+                    self._record_failure(key, group.external_id)
+                    tried.add(group.external_id)
+                    waiting += 1
+                    in_a_row += 1
+                    if in_a_row >= FAILURES_IN_A_ROW:
+                        return
+                else:
+                    tried.add(group.external_id)
+                    in_a_row = 0
+        finally:
+            # The first download is over once every group has been tried.
+            if all(group.external_id in tried for group in groups):
+                self._mark(key, synced_at=self.clock())
+        if not waiting:
+            self._mark(key, published=newest)
+
+    def _believable(self, stamp: datetime) -> datetime:
+        """An absurd update time counts as today's, so that updates carry on."""
+        now = self.clock()
+        if OLDEST_STAMP <= stamp <= now + CLOCK_SKEW:
+            return stamp
+        logger.warning("Sealed update time is not believable")
+        return now.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
 
     def _request(self, key: str, call: Callable, *args):
         """Pause, count the request against today's cap, then make it."""
@@ -197,10 +250,38 @@ class SealedPriceSync:
                 .values(lease_owner=None, lease_until=None)
                 .execution_options(synchronize_session=False))
 
-    def _done(self, key: str) -> dict[str, tuple[str | None, str | None]]:
+    def _lease_seconds(self, key: str) -> float:
         with self.open_session() as session, session.begin():
-            return {row.group_id: (row.published, row.modified) for row in session.scalars(
+            until = session.get(SealedSync, (key, "")).lease_until
+        left = (utc(until) - self.clock()).total_seconds() if until else 0
+        return min(max(left, 0) + START_SECONDS, ROUND_SECONDS)
+
+    def _done(self, key: str) -> dict[str, _Group]:
+        with self.open_session() as session, session.begin():
+            return {row.group_id: _Group(
+                row.published, row.modified, row.request_count,
+                utc(row.lease_until) if row.lease_until else None,
+            ) for row in session.scalars(
                 select(SealedSync).where(SealedSync.provider == key, SealedSync.group_id != ""))}
+
+    def _mark(self, key: str, **values) -> None:
+        with self.open_session() as session, session.begin():
+            session.execute(
+                update(SealedSync)
+                .where(SealedSync.provider == key, SealedSync.group_id == "")
+                .values(**values)
+                .execution_options(synchronize_session=False))
+
+    def _record_failure(self, key: str, group_id: str) -> None:
+        with self.open_session() as session, session.begin():
+            state = session.get(SealedSync, (key, group_id))
+            if state is None:
+                state = SealedSync(provider=key, group_id=group_id, request_count=0)
+                session.add(state)
+            state.request_count += 1
+            # At once after a first failure; then 2, 4, 8, 16 and at most 24 hours.
+            hours = 2 ** (min(state.request_count, 6) - 1) if state.request_count > 1 else 0
+            state.lease_until = self.clock() + min(timedelta(hours=hours), LONGEST_BACKOFF)
 
     def _save_group(self, key: str, group: SealedGroup, stamp: datetime,
                     products: ProductList | None, prices: dict[str, SealedPrice]) -> None:
@@ -237,6 +318,7 @@ class SealedPriceSync:
                 sets.setdefault(card_set.name, []).append(card_set)
             matched = sets.get(group.set_name, [])
             set_id = matched[0].id if len(matched) == 1 else None
+            refreshed = _refresh_date(group, stamp)
             set_name = group.set_name if set_id else group.name
 
             known = {product.id: product for product in session.scalars(
@@ -259,7 +341,10 @@ class SealedPriceSync:
             for link in links.values():
                 product = known[link.sealed_product_id]
                 product.set_id, product.set_name = set_id, set_name[:255]
-                product.released_on = group.released_on
+                # A date that only says when the data was refreshed is not a release
+                # date: what was saved before stays.
+                if not refreshed:
+                    product.released_on = group.released_on
             session.flush()  # Products must exist before their links and prices.
             session.add_all(added)
 
@@ -295,6 +380,7 @@ class SealedPriceSync:
             state.published, state.synced_at = stamp.isoformat(), now
             if products:
                 state.modified = group.modified
+            state.request_count, state.lease_until = 0, None  # No longer failing.
 
     def _record_history(self, session: Session, product_ids: list[str],
                         records: list[SealedPriceRecord], now: datetime) -> None:

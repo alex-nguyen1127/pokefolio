@@ -2,11 +2,11 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useId, useRef, useState, type FormEvent, type Ref } from "react";
+import { useId, useRef, useState, type FormEvent, type ReactNode, type Ref } from "react";
 import { getCardFilters, getCardSets, searchCards, type CardSet } from "../../lib/api/cards";
 import { ApiError } from "../../lib/api/errors";
 import {
-  CARDS_PATH, EMPTY_SEARCH, MAX_PAGE, canSearch, cardPath, parseSearch, searchPath, searchQuery,
+  EMPTY_SEARCH, MAX_PAGE, canSearch, cardPath, parseSearch, searchPath, searchQuery,
   type CardSearchState,
 } from "../../lib/cards/search";
 import { CardImage } from "./card-image";
@@ -18,7 +18,7 @@ import {
 const loadSets = (_: string, options: { signal: AbortSignal }) => getCardSets(options);
 const loadFilters = (_: string, options: { signal: AbortSignal }) => getCardFilters(options);
 
-function bySeries(sets: CardSet[]): [string, CardSet[]][] {
+export function bySeries(sets: CardSet[]): [string, CardSet[]][] {
   const groups = new Map<string, CardSet[]>();
   for (const set of sets) {
     const series = set.series ?? "Other sets";
@@ -47,7 +47,8 @@ function Choice({ label, value, options, all, onChange, ref }: {
   );
 }
 
-export function CardSearch() {
+/** ``between`` goes between the form and the card results. */
+export function CardSearch({ between }: { between?: ReactNode } = {}) {
   const state = parseSearch(useSearchParams());
   const path = searchPath(state);
   const query = canSearch(state) ? searchQuery(state) : null;
@@ -104,7 +105,9 @@ export function CardSearch() {
   function clear() {
     setDraft("");
     setSetSearch("");
-    if (searchPath(latest()) !== CARDS_PATH) go(EMPTY_SEARCH);
+    const { kind } = latest();
+    const empty = { ...EMPTY_SEARCH, ...(kind ? { kind } : {}) };
+    if (searchPath(latest()) !== searchPath(empty)) go(empty);
   }
   function turn(step: number) {
     const current = latest();
@@ -202,6 +205,8 @@ export function CardSearch() {
           <button type="button" onClick={clear} className={secondaryButton}>Clear</button>
         </div>
       </form>
+
+      {between}
 
       <section aria-label="Search results" aria-busy={results.loading} className="mt-8">
         <h2 ref={heading} tabIndex={-1} className="rounded text-xl font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-emerald-700">Results</h2>

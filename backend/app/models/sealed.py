@@ -81,7 +81,8 @@ class SealedSync(Base):
     published: Mapped[str | None] = mapped_column(String(40))  # The update last saved.
     modified: Mapped[str | None] = mapped_column(String(40))  # When the products were read.
     synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # The rest is used only by the source's own row.
+    # On the source's own row, today's requests and the download lease. On a group's
+    # row, request_count counts failures in a row and lease_until says when it is due again.
     request_day: Mapped[date | None] = mapped_column(Date)
     request_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     lease_owner: Mapped[str | None] = mapped_column(String(32))
