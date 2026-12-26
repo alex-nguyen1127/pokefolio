@@ -23,6 +23,7 @@ from app.services.portfolio import (
 
 RANGE_MONTHS = {"1m": 1, "3m": 3, "1y": 12}
 WEEKLY_AFTER_MONTHS = 24
+MAX_POINTS = 1000
 GROUPS = 8
 RANKED = 5
 TENTH = Decimal("0.1")
@@ -56,12 +57,17 @@ def _months_before(day: date, months: int) -> date:
 
 
 def _sample_dates(period: str, first: date, today: date) -> list[date]:
-    """Ascending days to report, always including the first and today."""
+    """Ascending days to report, always including the first and today.
+
+    "All" never has more than MAX_POINTS. Only the reported days are made, so an
+    ancient first trade costs no more than a recent one.
+    """
     step = 1
     if period in RANGE_MONTHS:
         first = max(first, _months_before(today, RANGE_MONTHS[period]))
     elif first < _months_before(today, WEEKLY_AFTER_MONTHS):
-        step = 7
+        # Rounded up; one place is kept for the first day.
+        step = max(7, -(-(today - first).days // (MAX_POINTS - 1)))
     days = [today - timedelta(days=back) for back in range(0, (today - first).days, step)]
     days.append(first)
     days.reverse()

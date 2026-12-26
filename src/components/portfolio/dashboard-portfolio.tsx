@@ -101,7 +101,7 @@ function Holdings({ holdings }: { holdings: Position[] }) {
 }
 
 /** Updates saved prices in batches until every due card has had one turn. */
-function Refresh({ userId, done }: { userId: string; done: (error?: ApiError) => void }) {
+export function Refresh({ userId, done }: { userId: string; done: (error?: ApiError) => void }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const running = useRef<AbortController | null>(null);

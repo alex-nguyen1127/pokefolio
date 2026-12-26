@@ -9,7 +9,7 @@ import { SessionError } from "../dashboard/session-error";
 
 /** The session gate for a portfolio page. ``returnTo`` brings the user back after sign-in. */
 export async function AuthenticatedPortfolio({ returnTo, current, children }: {
-  returnTo: string; current: "dashboard" | "history"; children: ReactNode;
+  returnTo: string; current: "dashboard" | "history" | "analytics"; children: ReactNode;
 }) {
   const session = await requireProtectedSession(returnTo);
   if (session.status === "error") return <SessionError />;

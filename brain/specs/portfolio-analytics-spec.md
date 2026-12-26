@@ -182,6 +182,10 @@ need it, first look for a design that avoids it, then stop and ask before editin
    apply every later migration, make the same exact comparison, undo them, and
    continue unchanged. No check is removed or loosened. Because later migrations
    are found automatically, these two will not need changing again next time.
+4. Approved by the user on 2026-12-26: `holdSessionCheck` in
+   `tests/e2e/cards.spec.ts` no longer calls `page.unroute`, which raised an error
+   while card images were loading and made `cards-10` fail now and then. No check
+   changes.
 
 ## Delivery
 
@@ -214,5 +218,5 @@ Notes: [[portfolio-analytics-build]] and [[portfolio-analytics-test]].
     content.
 12. Migration `0007` upgrades and downgrades on disposable databases and keeps
     existing rows.
-13. All existing tests pass, apart from the three approved changes, and all new
+13. All existing tests pass, apart from the approved changes above, and all new
     tests pass.

@@ -7,7 +7,7 @@ import { AuthenticatedNavigation } from "../navigation/authenticated-navigation"
 import { DashboardLoading } from "./dashboard-loading";
 
 /** Context drives display only; server checks and FastAPI enforce access. */
-export function DashboardShell({ children, current }: { children: ReactNode; current?: "dashboard" | "cards" | "history" }) {
+export function DashboardShell({ children, current }: { children: ReactNode; current?: "dashboard" | "cards" | "history" | "analytics" }) {
   const auth = useAuth();
   const [initialIdentity] = useState(auth.user?.id);
   const root = useRef<HTMLDivElement>(null);
@@ -50,7 +50,7 @@ export function DashboardShell({ children, current }: { children: ReactNode; cur
           <div className={rechecking ? "h-0" : undefined}><DashboardLoading area={current} /></div> :
           <p role="status" className="text-sm leading-6 text-slate-600">{auth.status === "error" ? `Your session is unverified. ${area} content is hidden. You can retry signing out above or reload the page to verify your session.` : `You are signed out. ${area} content is hidden.`}</p>)}
         {(verified || rechecking) &&
-          <div ref={content} className={rechecking ? "invisible" : undefined} inert={rechecking} aria-hidden={rechecking || undefined}>{children}</div>}
+          <div ref={content} className={rechecking ? "invisible" : undefined} inert={rechecking} data-session-covered={rechecking || undefined} aria-hidden={rechecking || undefined}>{children}</div>}
       </main>
     </div>
   );

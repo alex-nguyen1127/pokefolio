@@ -307,7 +307,6 @@ async function holdSessionCheck(page: Page) {
     const answered = page.waitForResponse(response => url(new URL(response.url())));
     gate.release();
     await answered;
-    await page.unroute(url);
   };
 }
 

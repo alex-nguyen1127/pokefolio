@@ -174,7 +174,9 @@ def save_card(session: Session, provider: str, summary: CardSummary, set_id: str
 def save_detail(session: Session, provider: str, card_id: str, detail: CardDetail,
                 set_id: str, now: datetime) -> None:
     def work() -> None:
-        card = session.get(Card, card_id)
+        # Lock the card before anything else, so two saves of one card take turns
+        # instead of deadlocking on its prices. NO KEY UPDATE lets trades of it go on.
+        card = session.get(Card, card_id, with_for_update={"key_share": True})
         _apply_summary(card, detail.summary, set_id)
         card.card_type = detail.card_type
         card.pokemon_types = f"|{'|'.join(detail.pokemon_types)}|" if detail.pokemon_types else None

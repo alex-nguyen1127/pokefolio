@@ -1,4 +1,4 @@
-PASS (part 1, backend). Two defects recorded, neither breaks a listed criterion.
+PASS (parts 1 and 2, after fix round 1). The `cards-10` failure is a race in the test itself, also present at `242a602`.
 
 # Portfolio analytics test: part 1
 
@@ -77,3 +77,145 @@ A real provider check; a real hot reload or two full app processes; the
 development database; criteria 9 and 10 (part 2); the other suites listed above.
 
 No permanent tests added: existing new tests cover the criteria.
+
+# Part 2
+
+FAIL. Spec: [[portfolio-analytics-spec]]. Build: [[portfolio-analytics-build]].
+Tested 2026-12-26, uncommitted on top of `242a602`.
+
+## Runs
+
+| Check | Result |
+| --- | --- |
+| E2E, full, `next dev` | 52/52 |
+| E2E, full, production | 52/52 |
+| `portfolio-20` (new, added after those runs), production alone | FAIL (defect 1) |
+| Backend discovery | 271 OK, PostgreSQL tests ran |
+| 11 Node suites | 196/196 |
+| Runner, proxy, login and dashboard integration | PASS |
+| Lint, type check (repeated after adding the test) | PASS |
+
+Logs, probe scripts and screenshots: `/tmp/pf-test2.b5bXCs`.
+
+## Defect 1 (medium, criterion 11): tooltip survives the session recheck
+
+Tap a chart, then let the page recheck the session (window focus, or hide the
+tab). The page is hidden but the tooltip stays painted with date, value and cost,
+also when the session has been revoked, until `/auth/me` answers. Then it goes.
+Mouse and keyboard tooltips did close. Seen in Chromium touch emulation.
+Cause: Recharts sets `visibility: visible` inline on its tooltip wrapper
+(`node_modules/recharts/lib/component/TooltipBoundingBox.js:121`), which wins
+over the hidden parent set by `dashboard-shell.tsx` (`invisible`) and
+`use-protected-session.ts` (`cover`). Chart: `analytics-charts.tsx:142`.
+Possible fix: both covers set `inert`, so a rule such as
+`[inert] .recharts-tooltip-wrapper { visibility: hidden !important }`.
+Screenshot: `shots/recheck-touch-revoked.png`. Test: `portfolio-20`.
+
+## Low
+
+- Code reading only: during the first "Refresh prices", changing the range
+  removes the Prices panel and aborts the refresh (`analytics-view.tsx`,
+  `unpricedYet` needs `series`).
+- With nothing priced, the summary says "Cost of priced holdings: $0.00" while
+  the tables say "None priced".
+- Back race (older, not part of this change): not reproduced in 6 runs. From
+  code, the view and its pressed buttons come from the same router state, so only
+  the address could lag. `use-protected-session.ts` `verify` skips the recheck if
+  the address is not under `/dashboard`; reaching that was not shown. Sign-out in
+  the same tab hides content through context. Low.
+
+## Checked
+
+- Synthetic history (71 days, sale, loss, unpriced holding, vanished price,
+  $2B, long names): summary equals dashboard; both chart tables equal a separate
+  calculation on every row; line heights, gaps and dashes match the tables;
+  allocation bars equal their tables, total 100.0% and the value.
+- 360 and 1280 px: no sideways scrolling, tooltips inside the screen, keyboard
+  and touch tooltips work, no clipped labels; reduced motion has no animations.
+- All-zero, single day, no price, refresh failure and success.
+- Sign out or another user, then Back and Forward: nothing of the first user.
+  Nothing requested during the recheck.
+- Contrast (computed): text at least 4.76:1; lines 5.48, 10.35, 7.09, 7.10; axis
+  4.76; bars 4.90 on track; button border 4.76. Gridlines 1.23, decorative.
+- `range=all` from 0001-01-01: 1,000 points, today 6.00 / cost 4.00 / total 5.00
+  as expected. Sample dates equal to `242a602` for 16,000 ordinary cases.
+- Deadlock test passes on a disposable schema and fails with the lock removed.
+- Packages: exact `recharts` and `react-is`; other additions are their tree (old
+  `react-is` 16 moved under `prop-types`). Only the lazy chart file imports it.
+- No existing test file changed; `tests/e2e/README.md` gained the new rows.
+
+## Added
+
+`portfolio-20` in `tests/e2e/analytics.spec.ts` and its README row. It fails until
+defect 1 is fixed.
+
+## Not verified
+
+Screen readers, real touch devices, Safari, Firefox, a real provider check, the
+development database, dollar ranking by a separate calculation in the browser.
+
+## Recheck of fix round 1 (2026-12-26)
+
+PASS. Defect 1 is fixed. Fix: [[portfolio-analytics-build]]. Spec:
+[[portfolio-analytics-spec]]. The FAIL above is the earlier result. No full
+regression was repeated; the builder's final run is in `/tmp/pf-part2.YmVeeL/fix1`.
+
+- Touch, mouse and keyboard tooltips; focus recheck, hidden tab, Back to a kept
+  page (every frame), 503 and revoked: no chart text painted before confirmation.
+- Dashboard, History, holding, card search, card and analytics pages: only the
+  loading message while rechecking, Sign out visible, then restored with scroll,
+  focus and typed text; no cover or `inert` left. `/` and `/login` unaffected.
+  From code, `suspend` always re-renders, which removes the DOM cover; no new
+  path leaves the attribute set.
+- A running refresh survived range, split, ranking changes. No `GET /portfolio`
+  during a recheck. "None priced" and the no-printing message: `portfolio-15`.
+- No test file from `242a602` changed (README rows only). `portfolio-15` and
+  `20` keep their earlier checks; the no-printing wording changed on purpose.
+- Lint, type check, `test:analytics` 20, `test:protected` 12, `test:dashboard`
+  12: pass. Selected production E2E: 23 passed, `cards-10` failed once.
+
+`cards-10` (returning to the tab keeps the page): the redacted log shows only
+`assertion`, in the fourth 360 px pass or the card-page steps after it. It then
+passed once unchanged and 20 times as a line-marked copy. Cause not known, so the
+new cover rule is not ruled out. This test was intermittent before
+([[portfolio-dashboard-test]]). If it recurs, record the failing line.
+
+Probe scripts and logs: `/tmp/pf-test2.b5bXCs` (`fix-*`, `c10*`).
+
+## Why `cards-10` fails (2026-12-26)
+
+This replaces "cause not known" above. Test timing, not an application defect.
+See [[portfolio-analytics-build]] and [[portfolio-analytics-spec]].
+
+`holdSessionCheck` in `tests/e2e/cards.spec.ts` calls `page.unroute` while the
+page is loading card images. The test's own image route (line 21) then throws
+`route.fulfill: Route is already handled!`, which ends the test. That message
+has no matcher name, so the redacted reporter shows `assertion`.
+
+Copies of the current tree and of `242a602`, production build, instrumented
+`cards-10`. Failures / runs:
+
+| Condition | Current | `242a602` |
+| --- | --- | --- |
+| No injected delay (some runs under CPU load) | 5/80 | 3/80 |
+| Images delayed | 16/20 | 15/20 |
+| Filters and sets, `/auth/me`, or CPU throttle 6x | 0/60 | 0/60 |
+
+- The change does not make it measurably more likely.
+- The error text was captured in the last no-delay runs (2 per tree) and in 17 of
+  17 delayed-image failures on `242a602`. Earlier runs did not record it.
+- With `page.unroute(url)` removed in a throwaway copy: 0/20 with images delayed
+  (unchanged `242a602` in the same session: 17/20) and 0/80 without delay.
+- No users are affected and there is no privacy effect: the fault is in the
+  test's Playwright routing.
+- Smallest fix: delete `await page.unroute(url);` from `holdSessionCheck`. It
+  changes an existing test, so it needs the user's approval. Not applied.
+
+Scripts and logs: `/tmp/pf-test2.b5bXCs/flake`.
+
+## Final run, 2026-12-26
+
+After the user approved removing `page.unroute` from `holdSessionCheck`, the
+planner ran the full suite once on the final code: lint, tsc and build clean,
+backend 271, Node suites 202, runner, proxy and integration passed, E2E 55/55 in
+dev and in production. No failures.

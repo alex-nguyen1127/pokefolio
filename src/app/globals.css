@@ -24,3 +24,15 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* A protected page that is covered or being rechecked shows nothing, whatever
+   visibility a descendant sets for itself (chart tooltips set it inline). */
+[data-session-covered],
+[data-session-covered] * {
+  visibility: hidden !important;
+}
+
+/* Recharts measures chart labels in a span outside every page; never paint it. */
+#recharts_measurement_span {
+  visibility: hidden !important;
+}
