@@ -163,6 +163,13 @@ seems to need it, stop and ask.
    which `0006` makes untrue. The same exact comparison moves to `0006`: after the
    existing `0005` checks, upgrade to `0006`, compare, downgrade `0006`, then
    continue unchanged. No check is removed or loosened.
+5. Approved by the user after part 2 was built:
+   - `scripts/test_dashboard.mjs`: setup only (new source files in its compile
+     list, `useSearchParams` in its navigation mock).
+   - `scripts/test_protected_pages.mjs`: the `(portfolio)` group added to the guard.
+   - `tests/e2e/safe-reporter.ts`: recognizes `portfolio-NN` names.
+   - `cards-12` in `tests/e2e/cards.spec.ts`: waits for the page's own requests to
+     finish before ending the session. No assertion or allowed response changes.
 
    The test in item 2, `test_dashboard.mjs` ("no browser initialization") fails on
    any browser request. It will allow only the new portfolio request, with an
@@ -201,5 +208,5 @@ Notes: [[portfolio-dashboard-build]] and [[portfolio-dashboard-test]].
 10. Loading, empty, no-match, error and not-found states appear correctly.
 11. Migration `0006` upgrades and downgrades on disposable databases and keeps
     existing rows.
-12. All existing tests pass, apart from the four approved changes, and all new
+12. All existing tests pass, apart from the approved changes above, and all new
     tests pass.

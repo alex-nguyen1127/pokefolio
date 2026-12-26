@@ -142,7 +142,7 @@ export function CardSearch() {
 
   const listProblem = (label: string, request: { error?: ApiError; loading: boolean; retry: () => void; data?: { stale: boolean; incomplete: boolean } },
     field: { current: HTMLElement | null }) => {
-    if (request.loading) return <p role="status" className="text-sm text-slate-600">Loading {label}…</p>;
+    if (request.loading) return <p role="status" className="text-sm leading-5 text-slate-600">Loading {label}…</p>;
     const message = request.error ? `We couldn’t load ${label}. You can still search.` :
       request.data?.incomplete ? `Some ${label} information is unavailable.` :
       request.data?.stale ? `The ${label} list may be out of date.` : null;
@@ -192,8 +192,11 @@ export function CardSearch() {
           <Choice label="Card type" all="All card types" value={state.category} options={filters.data?.categories ?? []} onChange={choose("category")} />
           <Choice label="Pokémon type" all="All Pokémon types" value={state.type} options={filters.data?.types ?? []} onChange={choose("type")} />
         </div>
-        {listProblem("sets", sets, setSelect)}
-        {listProblem("filters", filters, raritySelect)}
+        {/* One line stays reserved, so the page does not move when loading ends. */}
+        <div className="flex min-h-5 flex-wrap gap-x-4">
+          {listProblem("sets", sets, setSelect)}
+          {listProblem("filters", filters, raritySelect)}
+        </div>
         <div className="flex flex-wrap gap-3">
           <button type="submit" className={primaryButton}>Search</button>
           <button type="button" onClick={clear} className={secondaryButton}>Clear</button>

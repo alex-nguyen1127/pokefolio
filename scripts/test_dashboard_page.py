@@ -121,7 +121,7 @@ async def app(scope, receive, send):
                     check(response.status_code == 200, "Authenticated dashboard unavailable")
                     text = "".join(Page(response.text).text)
                     check(identities[own]["email"] in text and identities[other]["email"] not in response.text, "Cross-user dashboard content")
-                    check("Welcome to your dashboard" in text and "not available yet" in text, "Dashboard content missing")
+                    check("Welcome to your dashboard" in text and "Your portfolio starts here" in text, "Dashboard content missing")
                     check(reads() > before, "Dashboard reused a session result across requests")
                 # Warm the route and verify that every subsequent render still
                 # performs fresh validation; independent guards are not memoized.

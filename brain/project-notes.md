@@ -13,6 +13,11 @@ PokéFolio tracks a Pokémon card portfolio.
 - **Frontend:** Next.js 16 App Router, React 19, Tailwind 4 (`src/`). It has a
   landing page, register, login, logout, a protected dashboard shell, a card
   search page (`/dashboard/cards`) and a card page (`/dashboard/cards/[id]`).
+  The dashboard shows the portfolio; `/dashboard/holdings/[cardId]` and
+  `/dashboard/transactions` (history) are in the `(portfolio)` route group, and
+  the card page has Buy and Sell. `src/proxy.ts` passes the dashboard's query to
+  its session gate so sign-in returns to the same view. See
+  [[portfolio-dashboard-build]].
   The card pages are in the `(cards)` route group; each page checks the session
   itself so sign-in returns to the same address.
 - **Proxy:** the browser calls only same-origin `/api/*`.
@@ -35,8 +40,7 @@ PokéFolio tracks a Pokémon card portfolio.
 - **Security rules:** hashed session tokens in an HttpOnly cookie, a trusted
   Origin required on unsafe methods, 5 logins and 3 registrations per minute.
 
-The holdings, transaction and portfolio APIs exist, but the dashboard UI does
-not use them yet. Cards are added when a signed-in user views search results.
+Cards are added when a signed-in user views search results.
 
 ## Install
 
@@ -97,7 +101,7 @@ Run from the repository root unless noted. Counts are test functions in the sour
 | Suite | Command | Covers |
 | --- | --- | --- |
 | App runner | `npm run test:runner` | Stand-in servers and commands; no database |
-| Backend | `cd backend && .venv/bin/python -m unittest discover -s tests -v` | 215 tests, 11 of them PostgreSQL |
+| Backend | `cd backend && .venv/bin/python -m unittest discover -s tests -v` | 216 tests, 11 of them PostgreSQL |
 | API client | `npm run test:api` | 10 tests |
 | Auth provider | `npm run test:auth` | 15 tests |
 | Server session | `npm run test:session` | 16 tests |
@@ -106,11 +110,12 @@ Run from the repository root unless noted. Counts are test functions in the sour
 | Dashboard | `npm run test:dashboard` | 12 tests |
 | Navigation | `npm run test:navigation` | 19 tests |
 | Card pages | `npm run test:cards` | 34 tests |
+| Portfolio pages | `npm run test:portfolio` | 26 tests |
 | Protected pages | `npm run test:protected` | 12 tests |
 | Proxy integration | `npm run test:proxy` | Live Next.js and FastAPI; port 3000 must be free |
 | Login integration | `npm run test:login:integration` | Live services |
 | Dashboard integration | `npm run test:dashboard:integration` | Live services |
-| Browser E2E | `npm run test:e2e` | 33 Chromium scenarios on `next dev` |
+| Browser E2E | `npm run test:e2e` | 45 Chromium scenarios on `next dev` |
 | Browser E2E, production build | `npm run test:e2e -- --production` | Same scenarios on `next build` and `next start` |
 
 Static checks: `npm run lint`, `npx tsc --noEmit`, `npm run build`.
@@ -178,9 +183,9 @@ Eleven tests use real PostgreSQL: `test_transactions_postgres.py`,
   `npm run test:e2e`; direct Playwright runs are refused.
 - Auth specs import `test` and `expect` from `auth-fixtures.ts` and use its `auth`
   helpers: `seed`, `login`, `dashboard`, `allow`, `flags`, `stage`.
-- Names look like `auth-NN description` or `cards-NN description`. New scenarios
+- Names look like `auth-NN description`, `cards-NN description` or `portfolio-NN description`. New scenarios
   are also listed in `tests/e2e/README.md`.
-- `cards.spec.ts` uses the synthetic provider in `scripts/e2e_cards.py` and
+- `cards.spec.ts` and `portfolio.spec.ts` use the synthetic provider in `scripts/e2e_cards.py` and
   blocks external hosts.
 - Visited pages stay in the DOM, hidden. Scope locators to `main:visible` or use
   role queries.

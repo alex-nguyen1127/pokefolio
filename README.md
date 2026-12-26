@@ -18,6 +18,19 @@ The value is written into the built files. After changing it, run
 `npm run build` again before `npm run start`; restarting a production server is
 not enough. `npm run dev` only needs a restart.
 
+## Portfolio pages
+
+Signed-in users record purchases and sales from a card page or a holding page,
+and see them on:
+
+- `/dashboard`: totals, "Refresh prices" and holdings with search, set filter,
+  sort and pages.
+- `/dashboard/holdings/<card ID>`: each printing of one card.
+- `/dashboard/transactions`: history with filters, pages and delete.
+
+All amounts are USD and are calculated by the server. The database needs
+migration `0006`. Run `npm run test:portfolio` for the page tests.
+
 ## Local development
 
 Install frontend dependencies with `npm ci`. Set up the backend virtual

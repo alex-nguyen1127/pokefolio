@@ -1,16 +1,39 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
+import { cookies } from "next/headers";
 
+import { backendOrigin } from "../../lib/api/backend-origin";
 import { requireProtectedSession } from "../../lib/auth/protected";
+import { DashboardPortfolio } from "../portfolio/dashboard-portfolio";
 import { AuthProvider } from "../auth/auth-provider";
 import { DashboardShell } from "./dashboard-shell";
 import { SessionError } from "./session-error";
+
+/**
+ * Lets the server's HTML show the empty state at once. Any doubt means false;
+ * the browser then asks for the portfolio itself. The session is already checked.
+ */
+async function hasNoTransactions(userId: string): Promise<boolean> {
+  try {
+    const token = (await cookies()).get("pokefolio_session")?.value;
+    // As in lib/auth/server.ts: only cookie characters are forwarded.
+    if (!token || !/^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]+$/.test(token)) return false;
+    const response = await fetch(new URL(`/users/${encodeURIComponent(userId)}/transactions?limit=1`, backendOrigin()), {
+      headers: { Accept: "application/json", Cookie: `pokefolio_session=${token}` },
+      cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(5_000),
+    });
+    return response.status === 200 && (await response.json())?.total === 0;
+  } catch {
+    return false;
+  }
+}
 
 export async function AuthenticatedDashboard() {
   // Deliberately independent of the layout: child routes can render separately.
   const session = await requireProtectedSession("/dashboard");
   if (session.status === "error") return <SessionError />;
+  const empty = await hasNoTransactions(session.user.id);
   // A fresh server validation must replace even a same-user cached provider
   // (e.g. re-login after logout). The nonce is not a session token or stored state.
   const snapshotKey = `${session.user.id}:${session.user.email}:${randomUUID()}`;
@@ -19,12 +42,8 @@ export async function AuthenticatedDashboard() {
       <DashboardShell>
         <p className="text-xs font-semibold tracking-[0.16em] text-emerald-700">YOUR COLLECTION. A CLEARER VIEW.</p>
         <h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">Welcome to your dashboard</h1>
-        <p className="mt-3 max-w-xl text-sm leading-6 text-slate-600">A home for your collection, with room to grow.</p>
-        <section className="mt-9 rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center sm:px-10" aria-labelledby="portfolio-placeholder-heading">
-          <p className="text-xs font-medium tracking-[0.14em] text-emerald-700">COMING NEXT</p>
-          <h2 id="portfolio-placeholder-heading" className="mt-3 text-xl font-semibold tracking-tight">Your portfolio starts here</h2>
-          <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-slate-600">Portfolio features are not available yet. Your holdings and collection details will appear here as they become available.</p>
-        </section>
+        <p className="mt-3 max-w-xl text-sm leading-6 text-slate-600">What you own, what it is worth and how it has done. All amounts are USD.</p>
+        <DashboardPortfolio initiallyEmpty={empty} />
       </DashboardShell>
     </AuthProvider>
   );

@@ -319,7 +319,10 @@ def refresh_prices(
     for _, card_id in due[:REFRESH_LIMIT]:
         if service.deadline.remaining() <= 0:
             break
-        if service.card(card_id)["stale"]:
+        stale = service.card(card_id)["stale"]
+        if service.busy:
+            break  # Paused or rate limited: the rest stay due and are not failures.
+        if stale:
             failures[service.key, card_id] = service.clock()
             failed += 1
         else:

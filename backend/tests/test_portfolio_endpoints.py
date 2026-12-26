@@ -334,6 +334,18 @@ class PortfolioRefreshTests(PortfolioTestCase):
         self.assertEqual(self.refresh()["updated"], 1)
         self.assertEqual(self.market("good"), Decimal("1019.67"))
 
+    def test_paused_gateway_does_not_mark_cards_as_failed(self):
+        self.linked("good", "old1-4", checked_hours=30)
+        self.linked("next", "new2-10", checked_hours=26)
+        self.trade("BUY", 1, "1.00", "good")
+        self.trade("BUY", 1, "1.00", "next")
+        app.state.card_gateway._pause(60)
+        self.assertEqual(self.refresh(), {"updated": 0, "failed": 0, "remaining": 2})
+        self.assertEqual(app.state.card_refresh_failures, {})
+        self.assertEqual(self.tcgdex.paths(), [])
+        app.state.card_gateway = ProviderGateway()
+        self.assertEqual(self.refresh(), {"updated": 2, "failed": 0, "remaining": 0})
+
     def test_at_most_twenty_cards_oldest_first(self):
         for number in range(22):
             self.linked(f"c{number:02}", f"missing-{number}", checked_hours=100 - number)

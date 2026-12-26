@@ -17,6 +17,7 @@ from app.cards.registry import display_name
 from app.cards.types import (
     CARD_TYPES, POKEMON_TYPES, CardSummary, Deadline, ProviderError, ProviderNotFound,
     ProviderResponseError, ProviderSet, ProviderUnavailable, SearchQuery, SetCatalog,
+    ProviderBusy,
 )
 from app.models import (
     Card, CardExternalId, CardPriceRecord, CardSet, CardSetExternalId,
@@ -282,6 +283,8 @@ class CardService:
         return checked is not None and self.clock() - checked < CARD_TTL
 
     def card(self, card_id: str) -> dict:
+        # Set when the provider could not be asked, which says nothing about this card.
+        self.busy = False
         with self.session.begin():
             if self.session.get(Card, card_id) is None:
                 raise CardNotFoundError
@@ -294,6 +297,8 @@ class CardService:
                 self.flights.run(
                     (self.key, "card", card_id), lambda: self._refresh(card_id, external_id),
                     self.deadline.remaining())
+            except ProviderBusy:
+                stale = self.busy = True
             except ProviderError:
                 stale = True
         return self._detail(card_id, stale)

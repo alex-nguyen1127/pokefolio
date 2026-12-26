@@ -14,7 +14,7 @@ from time import monotonic
 import httpx
 
 from app.cards.types import (
-    Deadline, ProviderNotFound, ProviderResponseError, ProviderUnavailable,
+    Deadline, ProviderBusy, ProviderNotFound, ProviderResponseError, ProviderUnavailable,
 )
 
 MAX_CONCURRENT_CALLS = 4
@@ -65,11 +65,11 @@ class ProviderGateway:
     def get_json(self, url: str, deadline: Deadline) -> object:
         """GET once, without retries or redirects, and decode numbers as decimals."""
         if not self._slots.acquire(timeout=deadline.remaining()):
-            raise ProviderUnavailable("Timed out waiting for a request slot")
+            raise ProviderBusy("Timed out waiting for a request slot")
         try:
             remaining = deadline.remaining()
             if remaining <= 0:
-                raise ProviderUnavailable("Request time budget used up")
+                raise ProviderBusy("Request time budget used up")
             self._admit()
             try:
                 status, retry_after, body = asyncio.run(
@@ -86,7 +86,7 @@ class ProviderGateway:
 
         if status == 429:
             self._pause(_retry_after(retry_after))
-            raise ProviderUnavailable("Provider asked us to slow down")
+            raise ProviderBusy("Provider asked us to slow down")
         if status >= 500:
             self._failed()
             raise ProviderUnavailable("Provider error")
@@ -120,11 +120,11 @@ class ProviderGateway:
         with self._lock:
             now = self._clock()
             if now < self._paused_until:
-                raise ProviderUnavailable(f"Paused for {ceil(self._paused_until - now)} seconds")
+                raise ProviderBusy(f"Paused for {ceil(self._paused_until - now)} seconds")
             while self._calls and self._calls[0] <= now - 60:
                 self._calls.popleft()
             if len(self._calls) >= self.calls_per_minute:
-                raise ProviderUnavailable("Per-minute request limit reached")
+                raise ProviderBusy("Per-minute request limit reached")
             self._calls.append(now)
 
     def _failed(self) -> None:
