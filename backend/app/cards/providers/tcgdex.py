@@ -87,21 +87,31 @@ def _timestamp(value: object) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
+def _printing(name: str) -> str:
+    """Translate a TCGplayer printing name into the app's lowercase, hyphenated form.
+
+    ``reverse-holofoil`` and ``reverseHolofoil`` both become ``reverse-holofoil``.
+    """
+    return re.sub(r"[\s_-]+", "-", re.sub(r"(?<=[a-z])(?=[A-Z])", "-", name)).lower()
+
+
 def _prices(pricing: object) -> tuple[CardPrice, ...]:
     """TCGplayer USD only; each nested object is one printing."""
     market = pricing.get("tcgplayer") if isinstance(pricing, dict) else None
     if not isinstance(market, dict) or market.get("unit") != "USD":
         return ()
     updated = _timestamp(market.get("updated"))
-    prices = []
+    prices = {}  # One per app name, so two spellings cannot collide when saved.
     for printing, values in market.items():
         name = _text(printing, 100)
         if name is None or not isinstance(values, dict):
             continue
         amounts = {field: _price(values.get(key)) for field, key in PRICE_FIELDS}
         if any(amount is not None for amount in amounts.values()):
-            prices.append(CardPrice("tcgplayer", "USD", name, updated_at=updated, **amounts))
-    return tuple(prices)
+            app_name = _printing(name)
+            prices.setdefault(app_name, CardPrice(
+                "tcgplayer", "USD", app_name, updated_at=updated, **amounts))
+    return tuple(prices.values())
 
 
 def _name_alternatives(text: str) -> list[str]:

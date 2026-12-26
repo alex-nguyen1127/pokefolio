@@ -20,18 +20,23 @@ PokéFolio tracks a Pokémon card portfolio.
 - **Backend:** FastAPI, SQLAlchemy 2, psycopg 3 (`backend/app/`).
   - `/health`, `/health/db`
   - `/auth/register`, `/auth/login`, `/auth/me`, `/auth/logout`
-  - `/users/{id}/holdings` (GET), `/users/{id}/transactions` (GET, POST), owner only
+  - `/users/{id}/holdings` (GET), `/users/{id}/transactions` (GET, POST, DELETE
+    by ID), owner only
+  - `/users/{id}/portfolio`, `/portfolio/history`, `/portfolio/{card_id}` (GET),
+    `/portfolio/refresh-prices` (POST), owner only. See
+    [[portfolio-dashboard-build]]
   - `/cards`, `/cards/sets`, `/cards/filters`, `/cards/{id}` (GET), signed in only
 - **Card data:** an external API behind a replaceable adapter (TCGdex by
   default), cached and saved on demand. See [[card-provider-guide]].
 - **Database:** PostgreSQL 17 from `compose.yaml`, on `127.0.0.1:5432`. Alembic
   migrations 0001-0004 create cards, users, transactions and sessions; 0005 adds
-  card details, sets, external IDs, prices and the card cache.
+  card details, sets, external IDs, prices and the card cache; 0006 adds each
+  transaction's printing and trade date.
 - **Security rules:** hashed session tokens in an HttpOnly cookie, a trusted
   Origin required on unsafe methods, 5 logins and 3 registrations per minute.
 
-The holdings and transaction APIs exist, but the dashboard UI does not use them
-yet. Cards are added when a signed-in user views search results.
+The holdings, transaction and portfolio APIs exist, but the dashboard UI does
+not use them yet. Cards are added when a signed-in user views search results.
 
 ## Install
 
@@ -92,7 +97,7 @@ Run from the repository root unless noted. Counts are test functions in the sour
 | Suite | Command | Covers |
 | --- | --- | --- |
 | App runner | `npm run test:runner` | Stand-in servers and commands; no database |
-| Backend | `cd backend && .venv/bin/python -m unittest discover -s tests -v` | 184 tests, 9 of them PostgreSQL |
+| Backend | `cd backend && .venv/bin/python -m unittest discover -s tests -v` | 215 tests, 11 of them PostgreSQL |
 | API client | `npm run test:api` | 10 tests |
 | Auth provider | `npm run test:auth` | 15 tests |
 | Server session | `npm run test:session` | 16 tests |
@@ -115,12 +120,13 @@ Run the three integration runners and E2E one at a time. They temporarily modify
 
 ### PostgreSQL tests
 
-Nine tests use real PostgreSQL: `test_transactions_postgres.py`,
+Eleven tests use real PostgreSQL: `test_transactions_postgres.py`,
 `test_registration_postgres.py`, `test_cards_postgres.py`,
 `PostgreSQLCardMigrationTests` in `test_cards_migration.py`,
 `PostgreSQLCurrentUserTests` in `test_current_user.py`, two in
 `PostgreSQLCardEndpointTests` (`test_cards_acceptance.py`) and two in
-`PostgreSQLCacheWriteTests` (`test_cards_cache.py`).
+`PostgreSQLCacheWriteTests` (`test_cards_cache.py`), plus one each in
+`test_portfolio_migration.py` and `test_portfolio_postgres.py`.
 
 - `backend/README.md` calls them opt-in, but importing `app.db.session` loads the
   root `.env`. `POKEFOLIO_TEST_DATABASE_URL` is set there, so plain test

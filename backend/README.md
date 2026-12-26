@@ -194,6 +194,42 @@ Count and page queries use the session's default isolation; concurrent writes
 can change results between queries or paginated requests. This endpoint has the
 same local-only restriction pending production-grade rate limiting.
 
+## Portfolio, history and deletes (local development only)
+
+These need migration `0006` and a session for `{user_id}` (`401` signed out,
+`403` for another user's path). Money is in USD, sent as decimal strings.
+
+`POST /users/{user_id}/transactions` also accepts optional `printing` (null means
+"not specified") and `traded_on` (default: today in UTC; at most one day ahead).
+A printing is accepted if the card has a saved price for it or the user already
+recorded it; otherwise `422`. Both fields appear in responses and in the history
+list above, whose order and paging are unchanged.
+
+| Endpoint | Returns |
+| --- | --- |
+| `DELETE /users/{id}/transactions/{transaction_id}` | `204`; `404` if not the user's; `409` if later sales depend on it |
+| `GET /users/{id}/portfolio?q=&set=&sort=&order=&page=` | `totals`, `holdings` (24 per page), `page`, `page_size`, `total` (matching), `owned_count`, `sets` |
+| `GET /users/{id}/portfolio/history?q=&type=&card_id=&from=&to=&limit=&offset=` | `transactions` with card name, set, number and image; `limit`, `offset`, `total` |
+| `GET /users/{id}/portfolio/{card_id}` | card fields, `known_printings`, `last_checked_at`, `holdings` with their `transactions`; `404` if never traded |
+| `POST /users/{id}/portfolio/refresh-prices` | `updated`, `failed`, `remaining` |
+
+- A holding is one card and printing. Transactions apply by `traded_on`, then
+  entry order. Cost is average cost; selling every copy resets it. No sale or
+  delete may take the quantity below zero on any date.
+- `sort` is `value` (default), `profit`, `name`, `quantity` or `date`; `order` is
+  `desc` (default) or `asc`. Unpriced holdings are last when sorting by value or
+  profit.
+- Totals cover the whole portfolio whatever the filters, and add up the rounded
+  holding amounts. `value`, `priced_cost` and `unrealized_profit` cover priced
+  holdings only; `unpriced_count` and `unpriced_cost` report the rest. `value`
+  and `unrealized_profit` are null when nothing owned is priced.
+- `set` takes the `id` from `sets`: a set ID, or `name:<set name>` for a card
+  saved without one.
+- Refresh takes up to 20 owned, provider-linked cards last checked over 24 hours
+  ago, oldest first, within 10 seconds. Cards that failed in the last 24 hours go
+  last (remembered in the backend process only). Saved prices survive failures.
+  `remaining` counts due cards not attempted.
+
 ## Card search and prices (local development only)
 
 All four endpoints need a session cookie and return `401` without one, before
@@ -217,7 +253,7 @@ used, saved data is returned with `stale` or `incomplete`; with nothing saved th
 response is `503`. At most 4 calls run at once, within 10 seconds per request,
 with a pause after a 429 or three failures. Limits assume one worker.
 
-These endpoints need migration `0005`. Adding or switching a provider is
+The card endpoints need migration `0005`. Adding or switching a provider is
 described in `brain/card-provider-guide.md`.
 
 ## Database migrations

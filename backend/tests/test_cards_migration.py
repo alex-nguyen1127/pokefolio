@@ -61,10 +61,13 @@ def check_round_trip(test, connection):
     columns = [c["name"] for c in inspect(connection).get_columns("cards")]
 
     revision = migration("0005_add_card_api_data.py")
+    newer = migration("0006_add_transaction_printing_and_date.py")
     for _ in range(2):  # A downgrade leaves the database ready to upgrade again.
         run(connection, revision.upgrade)
         test.assertEqual(set(inspect(connection).get_table_names()), tables | NEW_TABLES)
+        run(connection, newer.upgrade)  # The models describe the newest revision.
         test.assertEqual(compare_metadata(MigrationContext.configure(connection), Base.metadata), [])
+        run(connection, newer.downgrade)
         test.assertEqual([connection.execute(text(q)).all() for q in queries], before)
         test.assertEqual(connection.scalar(text("SELECT set_id FROM cards")), None)
         run(connection, revision.downgrade)
