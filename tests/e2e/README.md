@@ -110,6 +110,7 @@ exist in a run; longer histories are covered by the backend and Node tests.
 | portfolio-20 | An open touch tooltip is hidden while the session is rechecked, and stays closed | Recheck held by the spec, then the real backend |
 | portfolio-21 | Mouse and keyboard tooltips close for a session check and stay closed | Recheck held by the spec, then the real backend |
 | portfolio-22 | Hidden tab, pagehide, Back, outage and revocation paint no tooltip or self-visible element | Events dispatched by the spec; guarded SQL fixture |
+| portfolio-23 | Dashboard, cards, history and analytics send no page or session request while left alone | Three quiet seconds each; `reload.spec.ts` |
 
 A test leaving a page right after Back must first wait for that page's requests.
 Clicking a link while Next's router is still restoring the Back can make it ignore

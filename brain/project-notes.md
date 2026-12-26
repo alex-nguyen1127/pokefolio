@@ -80,7 +80,10 @@ npm run app:stop      # stops the backend and frontend; the database keeps runni
 
 The servers keep running after the command exits. State and private logs are in
 `.app-runner/`. Start never applies migrations: exit code 3 means they are
-pending and the user must approve step 2 below. Stop the app before
+pending and the user must approve step 2 below. Each start deletes `.next/dev`,
+the generated development cache, because a damaged one made signed-in pages
+reload forever on 2026-12-26 (cause unknown). When running by hand, delete it
+yourself if that happens. Stop the app before
 `npm run test:proxy`, which needs port 3000. See [[app-runner-spec]].
 
 To run it by hand instead:
@@ -123,7 +126,7 @@ Run from the repository root unless noted. Counts are test functions in the sour
 | Proxy integration | `npm run test:proxy` | Live Next.js and FastAPI; port 3000 must be free |
 | Login integration | `npm run test:login:integration` | Live services |
 | Dashboard integration | `npm run test:dashboard:integration` | Live services |
-| Browser E2E | `npm run test:e2e` | 55 Chromium scenarios on `next dev` |
+| Browser E2E | `npm run test:e2e` | 56 Chromium scenarios on `next dev` |
 | Browser E2E, production build | `npm run test:e2e -- --production` | Same scenarios on `next build` and `next start` |
 
 Static checks: `npm run lint`, `npx tsc --noEmit`, `npm run build`.

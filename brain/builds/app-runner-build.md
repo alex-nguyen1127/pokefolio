@@ -62,3 +62,17 @@ Exit codes of start: 0 ready, 1 failure, 3 migration approval needed,
 - A real stopped Docker or a real pending migration (stand-ins only).
 - The runner agent and planner delegation in a live session.
 - The full regression suite, which the tester runs next.
+
+## Fresh development cache, 2026-12-26
+
+After the analytics page was added, signed-in pages reloaded endlessly
+("checking session"). `next dev` was recompiling about 15 times a second with no
+file changing. The saved cache in `.next/dev` was the cause: a throwaway signed-in
+page made about 160 requests in 6 seconds with it, 1 with a fresh one, and 165 when
+it was put back. What damaged it is unknown. The suites use fresh build
+directories, so they could not show it.
+
+At the user's request, `start` now removes `.next/dev` just before starting the
+servers, never when the app is running or nothing will be started, and refuses
+links. Tests: `test_development_cache` in `scripts/test_app_runner.py`, and
+`portfolio-23` in `tests/e2e/reload.spec.ts` for a page that reloads itself.

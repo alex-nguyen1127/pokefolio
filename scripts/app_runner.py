@@ -3,12 +3,13 @@
 Run with backend/.venv/bin/python scripts/app_runner.py {start,stop,status}
 (or npm run app:start, app:stop, app:status). Migrations are only compared,
 never applied. Output never includes .env values, subprocess output or logs.
-State and logs are private files in .app-runner/.
+State and logs are private files in .app-runner/. Each start removes the
+frontend's development cache (.next/dev), which Next.js builds again.
 """
 
 import argparse
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import fcntl
 import json
 import os
@@ -55,6 +56,7 @@ class Config:
     db_timeout: float = 120
     start_timeout: float = 120
     stop_timeout: float = 15
+    caches: list = field(default_factory=list)  # Generated directories removed before each start.
 
 
 def default_config():
@@ -96,6 +98,8 @@ def default_config():
                 "urls": [LINK + "/api/health", LINK + "/"],
             },
         },
+        # A damaged one made every page reload forever.
+        caches=[str(ROOT / ".next/dev")],
     )
 
 
@@ -345,6 +349,22 @@ def database_state(config):
     return health if health in ("healthy", "unhealthy", "starting") else "running"
 
 
+def clear_caches(config):
+    """Remove generated directories, never following a link or leaving the project."""
+    root = Path(config.root).resolve()
+    for cache in map(Path, config.caches):
+        if not os.path.lexists(cache):
+            continue
+        real = cache.resolve()
+        if cache.is_symlink() or not cache.is_dir() or real != root / cache.relative_to(config.root) or real == root:
+            raise Failure(f"{cache.name} cache is not an ordinary directory in the project; it was left alone. "
+                          "No servers were started")
+        try:
+            shutil.rmtree(cache)
+        except OSError:
+            raise Failure(f"The {cache.name} cache could not be removed. No servers were started") from None
+
+
 # --- commands --------------------------------------------------------------
 
 def log_name(config, name):
@@ -380,6 +400,7 @@ def start(config, interrupts):
               f"  current revision: {', '.join(sorted(current)) or 'none'}\n"
               f"  expected revision: {', '.join(sorted(heads))}")
         return MIGRATION_APPROVAL_NEEDED
+    clear_caches(config)
 
     processes = {}
     state = {}
