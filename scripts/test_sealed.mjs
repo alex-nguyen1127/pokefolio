@@ -587,3 +587,13 @@ test('set names: the hint, the more-sets note in All, Cards and pulls, and the S
   assert.match(text(), /We couldn’t load sealed products/);
   assert.equal(text().includes('portfolio data'), false);
 });
+
+test('a product that fails to load is not called portfolio data; a holding still is', async () => {
+  await reset(); serve({ ...lookups, [`GET /api/sealed/box`]: failure(500) });
+  await productPage();
+  assert.match(text(), /We couldn’t load sealed products/);
+  assert.equal(text().includes('portfolio data'), false);
+  await reset(); serve({ ...lookups, [`GET ${api}/portfolio/sealed/box`]: failure(500) });
+  await holdingPage();
+  assert.match(text(), /We couldn’t load your portfolio data/);
+});

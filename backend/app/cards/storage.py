@@ -244,13 +244,14 @@ def search_saved(session: Session, query: SearchQuery,
         items = [item for _, item in rows]
         sets, more = [], False
         if query.text:
-            known = select(CardSet.id, CardSet.name, CardSet.display_order)
+            known = select(CardSet.id, CardSet.name, CardSet.display_order, CardSet.series)
             if set_id:
                 known = known.where(CardSet.id == set_id)
             # Only sets with a saved card count towards the limit.
             known = known.where(CardSet.id.in_(statement.with_only_columns(Card.set_id)))
             sets, more = match_sets(query.text, [
-                (key, name, order or 0) for key, name, order in session.execute(known)])
+                (key, name, order or 0, series)
+                for key, name, order, series in session.execute(known)])
         if sets:
             found = [(sets.index(card.set_id), card_item(card)) for card, _ in session.execute(
                 statement.where(Card.set_id.in_(sets)))]

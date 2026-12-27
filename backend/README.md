@@ -275,14 +275,21 @@ A search needs at least 2 characters of text or one filter; invalid input is
 `422`. `set` and `card_id` are app IDs. An unknown card is `404`.
 
 Text also matches set names: every typed word must be a whole word of the name
-(case, accents and punctuation ignored). Cards whose own name matches come first,
-then the cards of matching sets (a fully typed name first, then newest), each card
-once. At most 10 sets are searched; `more_sets: true` appears only when more
-matched. Each set is one provider search, saved like the `set` filter's and shared
-with it. With `set` chosen, only that set can match. Matching uses the saved set
-list (`app/cards/set_names.py`). A set that cannot be loaded leaves the answer
-`incomplete`; saved cards are searched by set name too. `total` is null while it
-would need more provider pages to know.
+(case, accents and punctuation ignored; "and" and "&" count as the same). A set
+also matches when its whole name was typed and every other word is in its saved
+series name, as in "XY Evolutions"; a series name alone does not match its sets.
+Cards whose own name matches come first, then the cards of matching sets (a set
+whose whole name was typed, with or without series words, first, then newest),
+each card once. At most 10 sets are searched; `more_sets: true` appears only
+when more matched. Each set is one provider search, saved like the `set`
+filter's and shared with it. With `set` chosen, only that set can match.
+Matching uses the saved set list and series names (`app/cards/set_names.py`).
+Set calls have no time limit of their own: each gets what is left of the
+request's 10 seconds. A set whose request ran out of time is asked after the
+other sets for 5 minutes, until it loads; the order of results does not change.
+A set that cannot be loaded leaves the answer `incomplete`; saved cards are
+searched by set name too. `total` is null while it would need more provider
+pages to know.
 
 Data comes from the provider named by `CARD_API_PROVIDER` (default `tcgdex`,
 free, no key). `CARD_API_CALLS_PER_MINUTE` defaults to 60 and
@@ -300,7 +307,9 @@ described in `brain/card-provider-guide.md`.
 Sealed products are copied from a daily price source into the database. Endpoints
 never call the source. All need a signed-in user; portfolio ones are owner only.
 
-- `GET /sealed?q=&set=&type=&page=`, `GET /sealed/filters`, `GET /sealed/{id}`
+- `GET /sealed?q=&set=&type=&page=`, `GET /sealed/filters`, `GET /sealed/{id}`.
+  `q` matches part of a product or set name, and also every product whose set name
+  holds all the typed words ("and", "&", case, accents and punctuation ignored)
 - `POST /users/{id}/portfolio/transactions`: a sealed `BUY`, `SELL` or `OPEN`
   (`sealed_product_id`), or a card `BUY` with `card_id` and `opened_from`
 - `GET /users/{id}/portfolio/sealed/{product_id}`

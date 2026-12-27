@@ -1,14 +1,21 @@
 """Searching by a set's name finds its cards, after the cards named so."""
 
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 import json
+import tempfile
+import threading
+import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
-from sqlalchemy import event, select
+from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import NullPool
 
 from app.cards import service
 from app.cards.set_names import match_sets, words
@@ -238,6 +245,213 @@ class CursorSetTests(CardApiTestCase):
         self.assertEqual([(p["total"], p["has_more"]) for p in pages],
                          [(None, True), (6, True), (6, False)])
 
+class LongerNameTests(unittest.TestCase):
+    sets = [("base", "Sword & Shield", 3, "Sword & Shield"),
+            ("rebel", "Rebel Clash", 4, "Sword & Shield"),
+            ("evo", "Evolutions", 2, "XY"), ("xy", "XY", 1, "XY"),
+            ("dragon", "Dragon", 0, "EX"), ("new", "Prismatic Evolutions", 9, None),
+            ("bw", "Black and White", 5, "Black & White"), ("and", "&", 6, "XY")]
+
+    def found(self, text):
+        return match_sets(text, self.sets)[0]
+
+    def test_and_counts_as_the_ampersand(self):
+        for text in ("sword and shield", "Sword & Shield", "sword shield"):
+            self.assertEqual(self.found(text), ["base"])
+        for text in ("black and white", "black & white"):
+            self.assertEqual(self.found(text), ["bw"])
+        for text in ("and", "&", "and & AND"):
+            self.assertEqual(self.found(text), [])
+
+    def test_series_words_join_a_wholly_typed_name(self):
+        self.assertEqual(self.found("XY Evolutions"), ["evo"])
+        self.assertEqual(self.found("EX Dragon"), ["dragon"])
+        self.assertEqual(self.found("sword and shield rebel clash"), ["rebel"])
+        # A series alone brings in only a set that is named so itself.
+        self.assertEqual(self.found("XY"), ["xy"])
+        # Part of a name, a word outside the series, or no series: no match.
+        self.assertEqual(self.found("xy clash"), [])
+        self.assertEqual(self.found("xy evolutions promo"), [])
+        self.assertEqual(self.found("xy prismatic evolutions"), [])
+
+    def test_a_series_match_ranks_as_a_wholly_typed_name(self):
+        sets = [("part", "XY Evolutions Extra", 9), ("evo", "Evolutions", 1, "XY")]
+        self.assertEqual(match_sets("xy evolutions", sets), (["evo", "part"], False))
+
+
+class SeriesSearchTests(SetNameTestCase):
+    sets = (("old1", "Evolutions"), ("new2", "Flashfire"))
+
+    def setUp(self):
+        super().setUp()
+        self.tcgdex.matches = [card("old1", 1), card("new2", 1)]
+
+    def test_saved_series_names_are_used_without_asking_for_them(self):
+        self.get("/cards?q=base+evolutions")  # No series saved yet.
+        self.assertEqual(self.asked(), [("like:base evolutions", None)])
+        self.get("/cards/sets")
+        calls = len(self.tcgdex.calls)
+        result = self.search("q=base+evolutions")
+        self.assertEqual(self.shown(result), [("Evolutions", "1")])
+        self.assertEqual(len(self.tcgdex.calls), calls + 1)  # Only the set's cards.
+        self.assertEqual(self.search("q=base")["total"], 0)
+
+    def test_saved_cards_follow_the_series_rule_too(self):
+        self.get("/cards/sets")
+        self.search("q=evolutions")
+        with Session(self.engine) as session:
+            session.query(CardApiCache).filter(CardApiCache.key.startswith("search:")).delete()
+            session.commit()
+        self.tcgdex.fail = 500
+        self.assertEqual(self.shown(self.search("q=base+evolutions")), [("Evolutions", "1")])
+
+
+class ClockTestCase(SetNameTestCase):
+    """A clock moved by the answers, so that no test waits for them."""
+
+    def setUp(self):
+        super().setUp()
+        self.tcgdex.matches = [card(set_id, 1) for set_id, _ in self.sets]
+        self.get("/cards/sets")
+        self.now, self.delays, taken = 0.0, {}, threading.local()
+        original = self.tcgdex.handler
+
+        def answer(request):
+            asked = parse_qs(urlsplit(str(request.url)).query).get("set.id", [""])[0]
+            taken.seconds = self.delay(asked.removeprefix("eq:") or "name")
+            return original(request)
+
+        async def wait_for(call, timeout):
+            result = await call
+            self.now += min(taken.seconds, timeout)
+            if taken.seconds > timeout:
+                raise TimeoutError
+            return result
+
+        self.tcgdex.handler = answer
+        for target, value in (
+            ("app.cards.types.monotonic", lambda: self.now),
+            ("app.cards.gateway.asyncio", SimpleNamespace(
+                run=asyncio.run, wait_for=wait_for, TimeoutError=asyncio.TimeoutError)),
+        ):
+            replaced = patch(target, value)
+            replaced.start()
+            self.addCleanup(replaced.stop)
+
+    def delay(self, asked):
+        return self.delays.get(asked, 0)
+
+    def sets_asked(self, start=0):
+        return [set_id.removeprefix("eq:") for _, set_id in self.asked()[start:] if set_id]
+
+    def names(self, result):
+        return [c["set_name"].removeprefix("Promo ") for c in result["cards"]]
+
+    def forget_searches(self):
+        with Session(self.engine) as session:
+            session.query(CardApiCache).filter(CardApiCache.key.startswith("search:")).delete()
+            session.commit()
+
+
+class SlowSetTests(ClockTestCase):
+    """A set that ran out of time is asked after the others; no set has a time limit."""
+
+    sets = tuple((f"p{n}", f"Promo {n}") for n in range(10))  # p9 is ranked first.
+    ranked = [f"p{n}" for n in range(9, -1, -1)]
+
+    def test_one_hanging_set_of_ten_hides_the_others_only_once(self):
+        self.delays = {"p9": 60}
+        first = self.search("q=promo")
+        self.assertEqual((first["cards"], first["incomplete"]), ([], True))
+        self.assertEqual(self.sets_asked(), ["p9"])
+        start = len(self.asked())
+        second = self.search("q=promo")
+        self.assertEqual((self.names(second), second["incomplete"]), (list("876543210"), True))
+        # The sets that had no time left the first time were not called slow.
+        self.assertEqual(self.sets_asked(start), self.ranked[1:] + ["p9"])
+        self.assertFalse(app.state.card_gateway.paused())
+
+    def test_loading_a_set_gives_it_back_its_place(self):
+        self.delays = {"p9": 60}
+        self.search("q=promo")
+        self.delays = {}
+        self.assertEqual(self.names(self.search("q=promo")), list("9876543210"))
+        self.forget_searches()
+        start = len(self.asked())
+        self.search("q=promo")
+        self.assertEqual(self.sets_asked(start), self.ranked)
+
+    def test_another_failure_does_not_move_a_set(self):
+        self.broken = {"p9"}
+        self.search("q=promo")
+        self.broken = set()
+        self.forget_searches()
+        start = len(self.asked())
+        self.search("q=promo")
+        self.assertEqual(self.sets_asked(start), self.ranked)
+
+
+class WorkingSlowSetTests(ClockTestCase):
+    """As many searches as with no rule about slow sets, and never a pause."""
+
+    sets = tuple((f"p{n}", f"Promo {n}") for n in range(4))
+
+    def assert_loaded_by_search(self, number):
+        for search in range(1, number + 1):
+            result = self.search("q=promo")
+            self.assertEqual(result["incomplete"], search < number, search)
+            self.assertFalse(app.state.card_gateway.paused())
+        self.assertEqual(self.names(result), list("3210"))
+
+    def test_four_sets_of_three_seconds(self):
+        self.delays = {f"p{n}": 3 for n in range(4)}
+        self.assert_loaded_by_search(2)
+
+    def test_two_sets_of_six_seconds(self):
+        self.delays = {"p3": 6, "p2": 6}
+        self.assert_loaded_by_search(2)
+
+    def test_one_set_of_eight_seconds_loads_at_once(self):
+        self.delays = {"p3": 8}
+        self.assert_loaded_by_search(1)
+
+
+class JoinedCallTests(ClockTestCase):
+    """A set filter during a search shares the search's call, as before."""
+
+    sets = (("p0", "Promo 0"), ("p1", "Promo 1"))
+
+    def make_engine(self):
+        folder = tempfile.TemporaryDirectory()  # Threads need their own connections.
+        self.addCleanup(folder.cleanup)
+        return create_engine(f"sqlite+pysqlite:///{folder.name}/cards.db",
+                             connect_args={"check_same_thread": False, "timeout": 20},
+                             poolclass=NullPool)
+
+    def delay(self, asked):
+        if asked != "p1":
+            return 0
+        self.calls_for_p1 += 1
+        self.started.set()
+        flights = app.state.card_flights
+        until = time.time() + 5
+        while not any(f.users == 2 for f in list(flights._flights.values())):
+            assert time.time() < until, "The filter did not join"
+            time.sleep(0.001)
+        return 8
+
+    def test_the_filter_gets_the_searchs_answer(self):
+        set_id = next(s["id"] for s in self.get("/cards/sets")["sets"] if s["name"] == "Promo 1")
+        self.calls_for_p1, self.started = 0, threading.Event()
+        clients = [self.make_client() for _ in range(2)]
+        with ThreadPoolExecutor(2) as pool:
+            search = pool.submit(clients[0].get, "/cards?q=promo")
+            self.assertTrue(self.started.wait(5))
+            chosen = pool.submit(clients[1].get, f"/cards?set={set_id}")
+            answers = [search.result(10), chosen.result(10)]
+        self.assertEqual([a.status_code for a in answers], [200, 200])
+        self.assertEqual([self.names(a.json()) for a in answers], [["1", "0"], ["1"]])
+        self.assertEqual(self.calls_for_p1, 1)
 
 if __name__ == "__main__":
     unittest.main()

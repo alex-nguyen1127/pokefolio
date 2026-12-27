@@ -29,6 +29,8 @@ SEARCH_TTL = timedelta(hours=24)
 CATALOG_TTL = timedelta(days=7)
 CARD_TTL = timedelta(hours=24)
 SERIES_RETRY_AFTER = timedelta(minutes=5)
+SLOW_SET_RETRY_AFTER = timedelta(minutes=5)
+TIME_SPENT = 0.01  # Seconds; with no more than this left, a request is out of time.
 MAX_MATCHES = 50_000
 
 
@@ -155,11 +157,15 @@ class CardService:
         }
         return result | ({"more_sets": True} if more_sets else {})
 
-    def _matches(self, query: SearchQuery, needed: int) -> tuple[dict, bool, bool] | None:
-        """(matches, stale, incomplete) from the cache or the provider, else None."""
+    @staticmethod
+    def _search_key(query: SearchQuery) -> str:
         identity = json.dumps([(query.text or "").casefold(), query.set_external_id,
                                query.rarity, query.card_type, query.pokemon_type])
-        key = "search:" + sha256(identity.encode()).hexdigest()
+        return "search:" + sha256(identity.encode()).hexdigest()
+
+    def _matches(self, query: SearchQuery, needed: int) -> tuple[dict, bool, bool] | None:
+        """(matches, stale, incomplete) from the cache or the provider, else None."""
+        key = self._search_key(query)
         entry = self._read(key)
         if entry and entry[1] and self._covers(entry[0], needed):
             return entry[0], False, False
@@ -179,9 +185,15 @@ class CardService:
         entry = self._read("sets") if text else None
         if entry is None:
             return [], False
+        with self.session.begin():
+            series = dict(self.session.execute(
+                select(CardSetExternalId.external_id, CardSet.series)
+                .join(CardSet, CardSet.id == CardSetExternalId.set_id)
+                .where(CardSetExternalId.provider == self.key)
+            ).all())
         return match_sets(text, [
-            (item["external_id"], item["name"], item["order"]) for item in entry[0]
-            if chosen is None or item["external_id"] == chosen])
+            (item["external_id"], item["name"], item["order"], series.get(item["external_id"]))
+            for item in entry[0] if chosen is None or item["external_id"] == chosen])
 
     def _add_sets(self, named: dict, sets: list[str], query: SearchQuery,
                   needed: int) -> tuple[list[dict], bool, int | None, bool, int]:
@@ -195,13 +207,12 @@ class CardService:
         if named["next_cursor"] is not None:
             # The page is still within the name matches: no set is asked yet.
             return cards, False, None, False, 0
+        parts = self._set_parts(cards, sets, query, needed)
         seen = {card["external_id"] for card in cards}
         total: int | None = len(cards)
         complete, stale, failed = True, False, 0
         for external_id in sets:
-            wanted = max(1, needed - len(cards) + len(named["cards"])) if complete else 1
-            part = self._matches(SearchQuery(
-                None, external_id, query.rarity, query.card_type, query.pokemon_type), wanted)
+            part = parts[external_id]
             if part is None:
                 failed += 1
                 continue
@@ -224,6 +235,51 @@ class CardService:
             if not whole and not part_incomplete:
                 complete = False
         return cards, complete, total, stale, failed
+
+    def _set_parts(self, named: list[dict], sets: list[str], query: SearchQuery,
+                   needed: int) -> dict[str, tuple[dict, bool, bool] | None]:
+        """Ask for each set; one that lately ran out of time is asked after the others.
+
+        Only the order of asking changes. A set saved already costs no time wherever
+        it comes.
+        """
+        searches = {external_id: SearchQuery(
+            None, external_id, query.rarity, query.card_type, query.pokemon_type)
+            for external_id in sets}
+        markers = {external_id: "missing:" + self._search_key(search)
+                   for external_id, search in searches.items()}
+        slow = set()
+        for external_id, marker in markers.items():
+            entry = self._read(marker)
+            if entry and entry[1]:
+                slow.add(external_id)
+        parts = {}
+
+        def wanted(external_id: str) -> int:
+            # Only what the sets ranked before this one have not already covered.
+            seen = {card["external_id"] for card in named}
+            missing = needed
+            for earlier in sets[:sets.index(external_id)]:
+                if parts.get(earlier) is None:
+                    continue
+                matches, _, incomplete = parts[earlier]
+                fresh = {card["external_id"] for card in matches["cards"]} - seen
+                seen |= fresh
+                missing -= len(fresh)
+                if matches["next_cursor"] is not None and not incomplete:
+                    return 1
+            return max(1, missing)
+
+        for external_id in sorted(sets, key=slow.__contains__):
+            # With no time left the set is not asked, so it cannot run out of it.
+            had_time = self.deadline.remaining() > TIME_SPENT
+            part = parts[external_id] = self._matches(searches[external_id], wanted(external_id))
+            loaded = part is not None and not part[1] and not part[2]
+            if loaded and external_id in slow:
+                self._write(markers[external_id], True, timedelta(0))
+            elif not loaded and had_time and self.deadline.remaining() <= TIME_SPENT:
+                self._write(markers[external_id], True, SLOW_SET_RETRY_AFTER)
+        return parts
 
     @staticmethod
     def _covers(matches: dict, needed: int) -> bool:

@@ -314,6 +314,35 @@ cards. All are in `tests/e2e/sealed.spec.ts`:
 
 Then the full regression suite once, and a tester check.
 
+## Change 3: three fixes to set name search
+
+Status: **requested by the user on 2026-12-26** ("fix those three issues first, then
+start the app"). No existing test may change; if one must, stop and ask the user.
+
+1. **Longer set names.** Cards and sealed products find the same sets:
+   - "and" and "&" count as the same, in both searches. So "Sword and Shield" and
+     "Black and White" work either way.
+   - A set also matches when its whole name was typed and every other word is in its
+     series name. So "XY Evolutions" finds Evolutions, "Scarlet & Violet 151" finds
+     151 and "EX Dragon" finds Dragon. A series name alone does not match every set in
+     that series. Uses the saved series names and asks the provider for nothing.
+   - Sealed search keeps its present matches and also finds products whose set name
+     holds every typed word, ignoring case, accents and punctuation. So "mcdonalds"
+     finds McDonald's products.
+2. **One slow set.** Every set keeps the time it had before this change. A set that
+   ran out of time is asked last for the next 5 minutes, so searching again shows the
+   other sets' cards. The first such search can still take 10 seconds and is marked
+   incomplete. Giving each set a share of the time was tried first and dropped on
+   2026-12-26: it made slow but working sets fail and paused the provider.
+   Accepted by the user on 2026-12-26, both rare and only with a very slow provider:
+   loading everything can take an extra search, and a set filter that joins a search's
+   fetch of a lately stuck set can fail once.
+3. **Wrong message.** No page about sealed products says "your portfolio data" when it
+   was the product that failed to load.
+
+Tests: additions to `backend/tests/test_cards_set_names.py`, a `test_sealed_*.py` file
+and `scripts/test_sealed.mjs`. Then the full regression suite once and a tester check.
+
 ## Acceptance criteria
 
 1. Sealed products can be found by name, set and type, alone and in one list with

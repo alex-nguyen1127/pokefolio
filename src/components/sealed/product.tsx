@@ -71,7 +71,7 @@ export function SealedProductView({ id, backPath, selfPath }: { id: string; back
             <h1 className="text-3xl font-semibold tracking-tight">Product not found</h1>
             <p className="mt-3 text-sm leading-6 text-slate-600">There is no sealed product at this address.</p>
           </>
-        ) : request.error ? <LoadError error={request.error} returnTo={selfPath} retry={() => { content.current?.focus(); request.reload(); }} /> :
+        ) : request.error ? <LoadError what="sealed products" error={request.error} returnTo={selfPath} retry={() => { content.current?.focus(); request.reload(); }} /> :
           !product ? <p role="status" className="text-sm text-slate-600">Loading product…</p> : (
           <>
             <p className={eyebrowClass}><SealedBadge />PRODUCT DETAILS</p>

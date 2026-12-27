@@ -266,3 +266,39 @@ Run: `cd backend && .venv/bin/python -m unittest discover -s tests -p 'test_card
 
 Test counts: backend 334, sealed pages 27, browser 69 on `next dev` and on a
 production build.
+
+## Change 3: three fixes to set name search
+
+For [[sealed-product-support-spec]].
+
+- Longer names: "and" counts as "&" (`backend/app/cards/set_names.py`). A set also
+  matches when its whole name was typed and every other word is in its saved
+  series name; such a match ranks with the wholly typed names, then newest.
+  Saved-card fallback does the same. Series come from the database only.
+- Sealed search also finds every product whose set name holds all typed words.
+- Slow sets: see fix round 2 below.
+- The product page now says "sealed products" when the product fails to load. A
+  failed holding load still says "your portfolio data".
+
+### Change 3, fix round 2 (replaces the time limits of the first build and round 1)
+
+For [[sealed-product-support-spec]]; findings in [[sealed-product-support-test]].
+
+- No set has a time limit of its own. `types.py`, `flight.py` and `gateway.py` are
+  as at `ab5a8d3`, and so are timeouts, pause counting and joined calls.
+- A set whose request ran out of time is remembered for 5 minutes (a `missing:`
+  cache entry) and asked after the other sets; loading it clears this. Only the
+  order of asking changes. A set not asked for lack of time is not remembered.
+- The time-share tests added earlier in Change 3 (never committed) were replaced.
+
+Behaviour to know:
+- The first search that meets a hanging set can take 10 s and show none of the
+  sets ranked after it.
+- A hanging set that is the only one not saved counts towards the pause on each
+  repeat, as at `ab5a8d3`.
+
+Run: `cd backend && .venv/bin/python -m unittest discover -s tests -p 'test_cards_set_names.py'`
+(also `-p 'test_sealed_search.py'`), `npm run test:sealed`.
+
+Test counts: backend 348, sealed pages 28, browser 69 on `next dev` and on a
+production build.

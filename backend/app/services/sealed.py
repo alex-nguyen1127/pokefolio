@@ -6,6 +6,7 @@ from uuid import UUID
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app.cards.set_names import words
 from app.models import (
     Card, CardPriceRecord, SealedPriceRecord, SealedProduct, SealedSync, Transaction,
 )
@@ -65,10 +66,17 @@ def search_sealed(session: Session, *, q: str | None, set_id: str | None,
     filters = []
     if q:
         needle = q.lower().replace("’", "'").replace("é", "e")
-        filters.append(or_(*(
+        found = [
             func.replace(func.replace(func.lower(column), "’", "'"), "é", "e")
             .contains(needle, autoescape=True)
-            for column in (SealedProduct.name, SealedProduct.set_name))))
+            for column in (SealedProduct.name, SealedProduct.set_name)]
+        # Also the sets whose name holds every typed word, as card search reads words.
+        wanted = words(q)
+        if wanted:
+            found.append(SealedProduct.set_name.in_([
+                name for name in session.scalars(select(SealedProduct.set_name).distinct())
+                if wanted <= words(name)]))
+        filters.append(or_(*found))
     if set_id:
         filters.append(_set_key() == set_id)
     if type:

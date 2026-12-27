@@ -1,4 +1,134 @@
-PASS: sealed product support, Change 2 (searching by set name), with one low defect. Details below.
+FAIL: sealed product support, Change 3, after fix round 2 (two low cases worse than ab5a8d3; the rewritten spec is met). Details below.
+
+## Change 3: three fixes to set name search
+
+FAIL against "nothing worse than `ab5a8d3`" (two Low cases); the rewritten spec
+is met. Final recheck after fix round 2, 2026-12-26 22:45-22:51 EST,
+uncommitted. [[sealed-product-support-spec]], [[sealed-product-support-build]].
+Probes: `/tmp/pf-part2-test.8gZTjJ/c7/`. Both cases follow from asking a slow
+set last (`backend/app/cards/service.py`, `_set_parts`), so the user may choose
+to accept them.
+
+- **Low: some mixed speeds need more searches.** Seven sets taking 0.1, 9.5,
+  0.1, 1, 0.1, 6 and 6 s (oldest first): 4 searches, `ab5a8d3` 3. Of 353 random
+  cases with the default limit and a fast name search, 17 need one more search
+  and 11 one fewer. With a limit of 6 or 12 calls a minute the worst was 8 more.
+  All still load.
+- **Low: a set filter can fail where it worked.** Set A hung once; now A takes
+  8 s and B 4 s. A search asks B, then A; a filter for A sent 4.5 s in gets 503
+  after 5.5 s. At `ab5a8d3` it succeeds after 3.5 s.
+
+Checks:
+- Builder's run: every step exited 0; checksums match. `types.py`, `flight.py`
+  and `gateway.py` are identical to `ab5a8d3`.
+- Sets of one speed (1, 2, 4, 10 sets at 3, 5, 6, 8 s): identical search for
+  search. One hanging set of ten: never worse, often far better.
+- 726 simulated cases (fake clock): order of results never varied, nothing
+  partial marked complete, no search over 10 s. A first pause came one search
+  sooner in 4.
+- Behind a hanging set, a working set can still never show (5 s and 8 s sets:
+  the 8 s one never loads). `ab5a8d3` shows neither.
+- No matching set: 4800 identical. Reference: 2400 and 960 cursor searches agree
+  (2 differences are the existing pause). Sealed search: 315 texts pass. Its
+  code, name rules and wording are unchanged since they passed.
+- No committed test changed. Eight uncommitted time-share tests were replaced by
+  seven; no other test name is missing.
+- lint, tsc pass; `test_cards_*.py` 103, `test_sealed_*.py` 51. PostgreSQL: one
+  call per key, no schema left.
+
+Not verified: real provider timings; bodies of uncommitted tests edited in place.
+
+## Change 3, after fix round 1
+
+FAIL (several slow sets). Rechecked after fix round 1, 2026-12-26 22:12-22:19
+EST, uncommitted on `ab5a8d3`. [[sealed-product-support-spec]],
+[[sealed-product-support-build]]. Probes: `/tmp/pf-part2-test.8gZTjJ/c6/`.
+
+Earlier defects: (1) fixed for one set at 3, 5 and 8 s; (2) partly fixed: the
+4 s join and three waiters pass, but see below; (3) fixed: ten hanging sets
+pause the provider.
+
+### New defect, High: several working sets load nothing and pause the provider
+
+Four or more matching sets each answering in 3 s, or two in 6 s. Each is given
+about 2.6 s (5 s for two), times out and counts as a failure. After three, the
+provider is paused for 60 s: the search shows nothing, and an unrelated name
+search gets 503. It repeats after every pause, so the sets never load.
+`ab5a8d3` loads them over one to three searches, without pausing.
+`backend/app/cards/service.py` (`_set_parts`, the share and its `fair` time) and
+`gateway.py` (`deadline.fair`): a time share cut short by our own division is
+counted against the provider.
+
+### Remaining, Medium-low: a joined filter can still fail sooner than alone
+
+Three sets, the first asked takes 8 s; a filter for it sent 0.3 s after the
+search gets 503 after 10 s. Alone, and at `ab5a8d3`, it succeeds. It waits out
+the search's share, then has too little left to ask again.
+
+### Checks
+
+- Builder's run: every step exited 0; checksums match.
+- One hanging set of ten: 9 shown, no pause. One call per key at a time; no
+  request over 10 s; nothing partial saved as complete.
+- PostgreSQL, 8 simultaneous searches: one call per key, same answers, no pause,
+  no schema left.
+- A hanging set that is the only unsaved one pauses on repeats, as at `ab5a8d3`
+  (by code; my run made two repeats, not three).
+- No matching set: 4800 searches identical to `ab5a8d3`. Reference: 2400 and 960
+  cursor searches agree (the 2 differences are the three-failure pause).
+- Committed tests unchanged. One uncommitted Change 3 test is gone, its ordering
+  check covered by new ones; no other test name is missing.
+- lint, tsc pass; `test_cards_*.py` 104, `test_sealed_*.py` 51.
+
+Not verified: real provider timings; the text of tests edited since round 0.
+
+## Change 3, first test
+
+FAIL (slow sets). Tested 2026-12-26 21:49-21:57 EST, uncommitted on `ab5a8d3`.
+[[sealed-product-support-spec]], [[sealed-product-support-build]]. Probes and
+logs: `/tmp/pf-part2-test.8gZTjJ/c5/`.
+
+#### Defects
+
+1. **High: a slow set that works no longer loads.** One matching set answering in
+   3, 5 or 8 s: three searches in a row return nothing from it, "incomplete"
+   (2.5 s each). `ab5a8d3` loads it on the first search; the set filter still
+   does (and after that the search finds it in the cache).
+   `backend/app/cards/service.py` 30 and 281 (`SET_SHARE`): the 2.5 s share
+   applies even when no other set needs the time, and a repeat gets the same.
+2. **Medium: a set filter that joins a search's fetch fails early.** Set takes
+   4 s; search starts, filter 0.7 s later: filter gets 503 after 1.8 s (alone:
+   200). At `ab5a8d3` both succeed. `service.py` 184-186: the follower shares the
+   leader's short deadline and error (`flight.py`).
+3. **Medium: hanging set searches no longer pause the provider.** Ten sets hang,
+   names answer: five searches take 10 s each and make 7, 4, 4, 4, 4 calls, never
+   paused (`ab5a8d3`: paused after three). Only the per-minute limit stops it;
+   with the limit set to 9, two searches used it up and an unrelated name search
+   got 503. The default 60 is shared by everyone. I do not think the choice is
+   right as built: timeouts that are never counted remove the protection.
+
+#### Checks
+
+- Builder's run: every step exited 0; checksums match.
+- One of ten sets hanging: fixed, 9 shown after 2.5 s. Recovery on repeat works
+  and nothing partial was saved as complete. A fully hanging provider still pauses.
+- No matching set: 4800 random searches identical to `ab5a8d3` (responses, calls,
+  cache).
+- Own reference: 2400 searches (456 series matches, 583 with "and"/"&", 266 over
+  10 sets) and 960 cursor ones agree: series rule, order, totals, paging, limit,
+  saved fallback. The 2 differences are the existing pause after three failures.
+  A series name alone matched nothing extra.
+- Sealed: 315 texts, nothing found at `ab5a8d3` is lost, additions match the
+  reference, totals and paging stable. 5 queries at most (was 4), 12 ms at 5,000
+  products. Because punctuation is ignored, `a%b` also finds "a_b" sets.
+  "and"/"&" applies to set names, not product or card names.
+- Wording: product and search say "sealed products"; holding keeps "your
+  portfolio data" (test in `test_sealed.mjs`; code read).
+- Tests: only additions; no existing test changed.
+- Runs: lint, tsc, `test_cards_*.py` 98, `test_sealed_*.py` 51, test:cards 34,
+  test:sealed 28, sealed and cards specs on dev 29 of 29. No failures.
+
+Not verified: real provider timings; wording in a browser (not rerun).
 
 ## Change 2: searching by set name finds the set's cards
 
