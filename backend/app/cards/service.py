@@ -5,6 +5,7 @@ from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
+from typing import NamedTuple
 import unicodedata
 
 from sqlalchemy import select
@@ -23,6 +24,7 @@ from app.cards.types import (
 from app.models import (
     Card, CardExternalId, CardPriceRecord, CardSet, CardSetExternalId,
 )
+from app.services.card_prices import list_prices
 
 REQUEST_SECONDS = 10
 SEARCH_TTL = timedelta(hours=24)
@@ -32,6 +34,18 @@ SERIES_RETRY_AFTER = timedelta(minutes=5)
 SLOW_SET_RETRY_AFTER = timedelta(minutes=5)
 TIME_SPENT = 0.01  # Seconds; with no more than this left, a request is out of time.
 MAX_MATCHES = 50_000
+
+
+class Matches(NamedTuple):
+    """What one card search found, before paging."""
+
+    cards: list[dict]  # The provider's summaries, or saved cards when ``saved``.
+    saved: bool
+    total: int | None  # None when it cannot be known without fetching every page.
+    complete: bool  # False when later pages remain to be fetched.
+    stale: bool
+    incomplete: bool
+    more_sets: bool
 
 
 class CardNotFoundError(Exception):
@@ -110,6 +124,21 @@ class CardService:
 
     def search(self, *, text: str | None, set_id: str | None, rarity: str | None,
                card_type: str | None, pokemon_type: str | None, page: int) -> dict:
+        matches = self.matches(
+            text=text, set_id=set_id, rarity=rarity, card_type=card_type,
+            pokemon_type=pokemon_type, needed=page * self.page_size + 1)
+        start = (page - 1) * self.page_size
+        return {
+            "cards": self.shown(matches.cards[start:start + self.page_size], matches.saved),
+            "page": page, "page_size": self.page_size, "total": matches.total,
+            "has_more": len(matches.cards) > page * self.page_size or not matches.complete,
+            "stale": matches.stale, "incomplete": matches.incomplete,
+            "data_source": display_name(self.key),
+        } | ({"more_sets": True} if matches.more_sets else {})
+
+    def matches(self, *, text: str | None, set_id: str | None, rarity: str | None,
+                card_type: str | None, pokemon_type: str | None, needed: int) -> Matches:
+        """The matching cards in their order, at least ``needed`` of them where possible."""
         external_set = None
         if set_id:
             with self.session.begin():
@@ -119,12 +148,11 @@ class CardService:
                     CardSetExternalId.provider == self.key, CardSetExternalId.set_id == set_id))
         query = SearchQuery(text, external_set, rarity, card_type, pokemon_type)
         if set_id and external_set is None:
-            return self._saved_page(query, set_id, page)
+            return self._saved_matches(query, set_id)
 
-        needed = page * self.page_size + 1
         named = self._matches(query, needed)
         if named is None:
-            return self._saved_page(query, set_id, page)
+            return self._saved_matches(query, set_id)
         matches, stale, incomplete = named
         found = matches["cards"]
         complete = matches["next_cursor"] is None
@@ -143,19 +171,21 @@ class CardService:
             complete = complete and complete_sets
             if failed == len(sets) and not found:
                 try:
-                    return self._saved_page(query, set_id, page)
+                    return self._saved_matches(query, set_id)
                 except CardsUnavailableError:
                     pass
+        return Matches(found, False, total, complete, stale, incomplete, more_sets)
 
-        start = (page - 1) * self.page_size
-        cards = [CardSummary(**item) for item in found[start:start + self.page_size]]
-        result = {
-            "cards": self._save_page(cards), "page": page, "page_size": self.page_size,
-            "total": total,
-            "has_more": len(found) > page * self.page_size or not complete,
-            "stale": stale, "incomplete": incomplete, "data_source": display_name(self.key),
-        }
-        return result | ({"more_sets": True} if more_sets else {})
+    def shown(self, cards: list[dict], saved: bool) -> list[dict]:
+        """One page of ``matches`` as answered: saved, with app IDs and list prices."""
+        if not saved:
+            cards = self._save_page([CardSummary(**item) for item in cards])
+        with self.session.begin():
+            prices = list_prices(self.session, [
+                (card["set_name"], card["number"], card["name"]) for card in cards])
+        return [card if price is None else
+                card | {"price": price[0]} | ({"price_from": True} if price[1] else {})
+                for card, price in zip(cards, prices)]
 
     @staticmethod
     def _search_key(query: SearchQuery) -> str:
@@ -334,17 +364,11 @@ class CardService:
                 items.append(storage.card_item(self.session.get(Card, card_id)))
         return items
 
-    def _saved_page(self, query: SearchQuery, set_id: str | None, page: int) -> dict:
+    def _saved_matches(self, query: SearchQuery, set_id: str | None) -> Matches:
         matches, more_sets = storage.search_saved(self.session, query, set_id)
         if not matches:
             raise CardsUnavailableError
-        start = (page - 1) * self.page_size
-        return {
-            "cards": matches[start:start + self.page_size], "page": page,
-            "page_size": self.page_size, "total": len(matches),
-            "has_more": len(matches) > page * self.page_size,
-            "stale": False, "incomplete": True, "data_source": display_name(self.key),
-        } | ({"more_sets": True} if more_sets else {})
+        return Matches(matches, True, len(matches), True, False, True, more_sets)
 
     # Filter choices
 

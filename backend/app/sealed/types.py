@@ -63,6 +63,7 @@ class SealedGroup:
     set_name: str  # The name without any provider prefix, for matching card sets.
     released_on: date | None
     modified: str  # Changes when the group's product list may have changed.
+    card_set_name: str | None = None  # The set its cards are filed under, if not set_name.
 
 
 @dataclass(frozen=True)
@@ -73,9 +74,19 @@ class SealedProductInfo:
 
 
 @dataclass(frozen=True)
+class CardInfo:
+    """A single card in a product list."""
+
+    external_id: str
+    number: str
+    name: str
+
+
+@dataclass(frozen=True)
 class ProductList:
     listed: int  # Everything in the answer, so that an empty one can be told apart.
     sealed: tuple[SealedProductInfo, ...]
+    cards: tuple[CardInfo, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -86,3 +97,5 @@ class SealedPrice:
     mid: Decimal | None = None
     high: Decimal | None = None
     market: Decimal | None = None
+    lowest_market: Decimal | None = None  # Among all versions of the product.
+    versions: int = 0  # How many of them have a market price.

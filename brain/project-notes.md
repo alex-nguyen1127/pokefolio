@@ -38,6 +38,8 @@ PokéFolio tracks a Pokémon card portfolio.
     [[portfolio-dashboard-build]]
   - `/cards`, `/cards/sets`, `/cards/filters`, `/cards/{id}` (GET), signed in only.
     Search text matches card names and set names (see [[sealed-product-support-build]])
+  - `/search?sort=price_desc|price_asc|name|number` (GET), signed in only: one
+    sorted list of cards and sealed products, `kind=all|card|sealed`
   - `/users/{id}/analytics/performance` and `/analytics/breakdown` (GET), owner
     only. See [[portfolio-analytics-build]]
 - **Sealed products:** backend and pages are built. Endpoints:
@@ -54,7 +56,7 @@ PokéFolio tracks a Pokémon card portfolio.
   migrations 0001-0004 create cards, users, transactions and sessions; 0005 adds
   card details, sets, external IDs, prices and the card cache; 0006 adds each
   transaction's printing and trade date, 0007 adds price history and 0008 adds
-  sealed products.
+  sealed products and 0009 adds card list prices (for search only).
 - **Security rules:** hashed session tokens in an HttpOnly cookie, a trusted
   Origin required on unsafe methods, 5 logins and 3 registrations per minute.
 
@@ -122,7 +124,7 @@ Run from the repository root unless noted. Counts are test functions in the sour
 | Suite | Command | Covers |
 | --- | --- | --- |
 | App runner | `npm run test:runner` | Stand-in servers and commands; no database |
-| Backend | `cd backend && .venv/bin/python -m unittest discover -s tests -v` | 319 tests |
+| Backend | `cd backend && .venv/bin/python -m unittest discover -s tests -v` | 365 tests |
 | API client | `npm run test:api` | 10 tests |
 | Auth provider | `npm run test:auth` | 15 tests |
 | Server session | `npm run test:session` | 16 tests |
@@ -134,11 +136,12 @@ Run from the repository root unless noted. Counts are test functions in the sour
 | Portfolio pages | `npm run test:portfolio` | 26 tests |
 | Analytics page | `npm run test:analytics` | 20 tests |
 | Protected pages | `npm run test:protected` | 12 tests |
-| Sealed pages | `npm run test:sealed` | 22 tests |
+| Sealed pages | `npm run test:sealed` | 28 tests |
+| Sorted search | `npm run test:search-sort` | 9 tests |
 | Proxy integration | `npm run test:proxy` | Live Next.js and FastAPI; port 3000 must be free |
 | Login integration | `npm run test:login:integration` | Live services |
 | Dashboard integration | `npm run test:dashboard:integration` | Live services |
-| Browser E2E | `npm run test:e2e` | 60 Chromium scenarios on `next dev` |
+| Browser E2E | `npm run test:e2e` | 72 Chromium scenarios on `next dev` |
 | Browser E2E, production build | `npm run test:e2e -- --production` | Same scenarios on `next build` and `next start` |
 
 Static checks: `npm run lint`, `npx tsc --noEmit`, `npm run build`.

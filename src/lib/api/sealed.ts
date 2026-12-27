@@ -1,3 +1,4 @@
+import { isCardResult, type CardItem } from "./cards";
 import { apiRequest, type RequestOptions } from "./client";
 import { ApiError } from "./errors";
 import type { Position, Transaction } from "./portfolio";
@@ -43,6 +44,23 @@ const searchResult = shape({
   products: list(shape(summary)), page: count, page_size: value => count(value) && value !== 0,
   total: count, first_download_complete: flag,
 });
+export type SortedItem = { card: CardItem; product?: undefined } | { card?: undefined; product: SealedProduct };
+/** One sorted list of cards and sealed products, or of either. */
+export type SortedSearchResult = {
+  items: SortedItem[]; page: number; page_size: number; total: number; card_total: number | null;
+  sealed_total: number; stale: boolean; incomplete: boolean; more_sets: boolean;
+  first_download_complete: boolean; cards_failed: boolean; sealed_failed: boolean; data_source: string | null;
+};
+const sortedResult = shape({
+  items: list(value => {
+    const entry = value as { card?: unknown; product?: unknown } | null;
+    return typeof entry === "object" && entry !== null &&
+      (entry.card === undefined ? shape(summary)(entry.product) : entry.product === undefined && isCardResult(entry.card));
+  }),
+  page: count, page_size: value => count(value) && value !== 0, total: count, card_total: optional(count),
+  sealed_total: count, stale: flag, incomplete: flag, more_sets: flag, first_download_complete: flag,
+  cards_failed: flag, sealed_failed: flag, data_source: optional(text),
+});
 const filters = shape({ sets: list(shape({ id: text, name: text })), types: list(text), first_download_complete: flag });
 const detail = shape({
   ...summary, currency: text, source: optional(text), low_price: optional(amount),
@@ -81,6 +99,11 @@ async function send<T>(path: string, expected: number, valid: Check, options: Re
 /** ``query`` comes from sealedQuery(). */
 export function searchSealed(query: string, options: Options = {}) {
   return send<SealedSearchResult>(`/api/sealed${query ? `?${query}` : ""}`, 200, searchResult, options);
+}
+
+/** ``query`` holds ``sort``, and the fields of the search being sorted. */
+export function searchSorted(query: string, options: Options = {}) {
+  return send<SortedSearchResult>(`/api/search?${query}`, 200, sortedResult, options);
 }
 
 export function getSealedFilters(options: Options = {}) {

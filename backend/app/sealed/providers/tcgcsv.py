@@ -3,6 +3,7 @@
 Every URL, field name and quirk of the source stays in this module.
 """
 
+from dataclasses import replace
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 import re
@@ -11,7 +12,7 @@ from app.cards.gateway import ProviderGateway
 from app.cards.types import Deadline, ProviderResponseError
 from app.sealed.provider import SealedProvider
 from app.sealed.types import (
-    ProductList, SealedGroup, SealedPrice, SealedProductInfo, is_accessory,
+    CardInfo, ProductList, SealedGroup, SealedPrice, SealedProductInfo, is_accessory,
 )
 
 BASE = "https://tcgcsv.com"
@@ -19,6 +20,44 @@ GROUPS = f"{BASE}/tcgplayer/3/groups"  # Category 3 is Pokémon.
 PRICE_SOURCE = "tcgplayer"
 _PREFIX = re.compile(r"^[A-Za-z0-9.&]{1,8}:\s+")  # Such as "SWSH09: ".
 _MAX_PRICE = Decimal("9999999999.99")
+
+# Groups whose cards the card sets know by another name. Card prices are still only
+# linked when number and name agree too.
+_SET_NAMES = {
+    "SV01: Scarlet & Violet Base Set": "Scarlet & Violet",
+    "SWSH01: Sword & Shield Base Set": "Sword & Shield",
+    "SM Base Set": "Sun & Moon",
+    "XY Base Set": "XY",
+    "SV: Scarlet & Violet 151": "151",
+    "Expedition": "Expedition Base Set",
+    "Rumble": "Pokémon Rumble",
+    "Legendary Treasures: Radiant Collection": "Radiant Collection",
+    "ME: 30th Celebration Classic Collection": "30th Classic Collection",
+    "SVE: Scarlet & Violet Energies": "Scarlet & Violet Energy",
+    "MEE: Mega Evolution Energies": "Mega Evolution Energy",
+    "McDonald's 25th Anniversary Promos": "McDonald's Collection 2021",
+    "WoTC Promo": "Wizards Black Star Promos",
+    "Nintendo Promos": "Nintendo Black Star Promos",
+    "Diamond and Pearl Promos": "DP Black Star Promos",
+    "HGSS Promos": "HGSS Black Star Promos",
+    "Black and White Promos": "BW Black Star Promos",
+    "XY Promos": "XY Black Star Promos",
+    "SM Promos": "SM Black Star Promos",
+    "SWSH: Sword & Shield Promo Cards": "SWSH Black Star Promos",
+    "SV: Scarlet & Violet Promo Cards": "SVP Black Star Promos",
+    "ME: Mega Evolution Promo": "MEP Black Star Promos",
+}
+_SERIES_PREFIX = re.compile(r"^(?:XY|SM) - |^EX (?!Trainer Kit|Battle Stadium)")
+_MCDONALDS = re.compile(r"^McDonald's Promos (\d{4})$")
+
+
+def _card_set_name(name: str) -> str:
+    if name in _SET_NAMES:
+        return _SET_NAMES[name]
+    mcdonalds = _MCDONALDS.match(name)
+    if mcdonalds:
+        return f"McDonald's Collection {mcdonalds[1]}"
+    return _SERIES_PREFIX.sub("", _PREFIX.sub("", name)) or name
 
 
 def _require(condition: bool) -> None:
@@ -79,12 +118,12 @@ class TCGCSVProvider(SealedProvider):
                 _number(row.get("groupId")), name, _PREFIX.sub("", name) or name,
                 # Supplemental groups can carry today's date, which would put them first.
                 None if row.get("isSupplemental") else _date(row.get("publishedOn")),
-                modified[:40] if isinstance(modified, str) else ""))
+                modified[:40] if isinstance(modified, str) else "", _card_set_name(name)))
         return tuple(groups)
 
     def list_products(self, group_id: str, deadline: Deadline) -> ProductList:
         rows = _rows(self._get(group_id, "products", deadline))
-        sealed = []
+        sealed, cards = [], []
         for row in rows:
             external_id = _number(row.get("productId"))
             _require(_number(row.get("groupId")) == group_id)
@@ -92,24 +131,35 @@ class TCGCSVProvider(SealedProvider):
             extra = row.get("extendedData")
             _require(isinstance(extra, list) and all(isinstance(e, dict) for e in extra))
             # Single cards carry a card number, a rarity or both.
-            if {e.get("name") for e in extra} & {"Number", "Rarity"} or is_accessory(name):
+            if {e.get("name") for e in extra} & {"Number", "Rarity"}:
+                number = next((e.get("value") for e in extra if e.get("name") == "Number"), None)
+                if isinstance(number, str) and number.strip():
+                    cards.append(CardInfo(external_id, number.strip()[:50], name))
+                continue
+            if is_accessory(name):
                 continue
             image = row.get("imageUrl")
             if not (isinstance(image, str) and image.startswith("https://") and len(image) <= 500):
                 image = None
             sealed.append(SealedProductInfo(external_id, name, image))
-        return ProductList(len(rows), tuple(sealed))
+        return ProductList(len(rows), tuple(sealed), tuple(cards))
 
     def list_prices(self, group_id: str, deadline: Deadline) -> dict[str, SealedPrice]:
         rows = _rows(self._get(group_id, "prices", deadline))
         _require(all("marketPrice" in row for row in rows))
-        prices = {}
+        prices: dict[str, SealedPrice] = {}
+        markets: dict[str, list[Decimal]] = {}  # A card has a row per version.
         # A sealed product has one row. Should there be more, "Normal" wins.
         for row in sorted(rows, key=lambda row: row.get("subTypeName") == "Normal"):
-            prices[_number(row.get("productId"))] = SealedPrice(
+            external_id = _number(row.get("productId"))
+            prices[external_id] = SealedPrice(
                 PRICE_SOURCE, "USD", _money(row.get("lowPrice")), _money(row.get("midPrice")),
                 _money(row.get("highPrice")), _money(row.get("marketPrice")))
-        return prices
+            if prices[external_id].market is not None:
+                markets.setdefault(external_id, []).append(prices[external_id].market)
+        return {external_id: replace(
+            price, lowest_market=min(markets.get(external_id, []), default=None),
+            versions=len(markets.get(external_id, []))) for external_id, price in prices.items()}
 
     def _get(self, group_id: str, what: str, deadline: Deadline) -> object:
         _require(group_id.isascii() and group_id.isdigit())

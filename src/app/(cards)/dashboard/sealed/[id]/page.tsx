@@ -20,8 +20,8 @@ export async function SealedSession({ params, searchParams }: Props) {
   const { id } = await params;
   const query = await searchParams;
   const search = parseSealedSearch(query);
-  // Opened from All, the way back is that list: its text, set and page.
-  const list = query.from === "all" ? parseSearch({ q: query.q, set: query.set, page: query.page }) : null;
+  // Opened from All, the way back is that list: its text, set, page and sort.
+  const list = query.from === "all" ? parseSearch({ q: query.q, set: query.set, page: query.page, sort: query.sort }) : null;
   const backPath = list ? searchPath(list) : sealedSearchPath(search);
   const selfPath = !isProductId(id) ? backPath : list ? listProductPath(id, list) : sealedProductPath(id, search);
   return (

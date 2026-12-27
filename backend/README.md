@@ -314,6 +314,15 @@ never call the source. All need a signed-in user; portfolio ones are owner only.
   (`sealed_product_id`), or a card `BUY` with `card_id` and `opened_from`
 - `GET /users/{id}/portfolio/sealed/{product_id}`
 - `kind=card|sealed` on the portfolio, portfolio history and analytics endpoints.
+- `GET /search?sort=&kind=&q=&set=&rarity=&category=&type=&page=`: signed in only.
+  `sort` is `price_desc`, `price_asc`, `name` or `number`; `kind` is `all`, `card`
+  or `sealed`; `type` is the product type for `sealed`, else the Pokémon type.
+  Cards and products come back as one sorted list, unpriced last.
+
+Migration `0009` adds `card_list_prices`: each single card's lowest market price
+from the daily download's own files, linked to a card only when set, number and
+name agree. Search shows these prices; nothing else uses them. The first run after
+the update reads every group's product list once more.
   Without it they cover both. `/holdings` and `/transactions` stay cards only.
 
 The download runs only with `POKEFOLIO_DAILY_PRICES=true`: once per published

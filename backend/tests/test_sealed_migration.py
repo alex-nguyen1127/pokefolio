@@ -86,14 +86,20 @@ def check_round_trip(test, connection):
             with test.assertRaises(IntegrityError), connection.begin_nested():
                 add(0)
             with_sealed = connection.execute(text(QUERY)).all()
+            for each in reversed(later_migrations("0008")):
+                run(connection, each.downgrade)
             with test.assertRaisesRegex(RuntimeError, "refusing"):
                 run(connection, revision.downgrade)
             test.assertEqual(connection.execute(text(QUERY)).all(), with_sealed)
             test.assertEqual(set(inspect(connection).get_table_names()), tables | NEW_TABLES)
+            for each in later_migrations("0008"):
+                run(connection, each.upgrade)
             test.assertEqual(compare_metadata(MigrationContext.configure(connection),
                                               Base.metadata), [])
             savepoint.rollback()
         connection.execute(text("DELETE FROM sealed_products"))
+        for each in reversed(later_migrations("0008")):
+            run(connection, each.downgrade)
         run(connection, revision.downgrade)
         test.assertEqual(set(inspect(connection).get_table_names()), tables)
         test.assertEqual(schema(connection), before)

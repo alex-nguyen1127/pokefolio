@@ -26,7 +26,7 @@ from app.cards.gateway import ProviderGateway
 from app.cards.storage import utc
 from app.cards.types import Deadline, ProviderBusy, ProviderResponseError
 from app.models import (
-    CardSet, SealedExternalId, SealedPriceHistory, SealedPriceRecord, SealedProduct,
+    CardListPrice, CardSet, SealedExternalId, SealedPriceHistory, SealedPriceRecord, SealedProduct,
     SealedSync, Transaction,
 )
 from app.sealed.registry import configured_sealed_provider
@@ -45,6 +45,8 @@ CLOCK_SKEW = timedelta(days=1)
 OLDEST_STAMP = datetime(2000, 1, 1, tzinfo=timezone.utc)
 STOP_SECONDS = 2
 CALLS_PER_MINUTE = 300
+# Marks what was read with card prices. A group saved before is read once more.
+FORMAT = "c:"
 MAX_RESPONSE_BYTES = 10 * 1024 * 1024  # The largest group seen is under 2 MB.
 logger = logging.getLogger(__name__)
 
@@ -69,6 +71,10 @@ def _refresh_date(group: SealedGroup, stamp: datetime) -> bool:
     """Some old groups are dated with whatever day the data was last refreshed."""
     return (group.released_on is not None
             and abs((group.released_on - stamp.date()).days) <= 1)
+
+
+def _marked(modified: str) -> str:
+    return (FORMAT + modified)[:40]
 
 
 class SealedPriceSync:
@@ -154,14 +160,14 @@ class SealedPriceSync:
         try:
             for group in order:
                 row = done.get(group.external_id)
-                if row and row.published == newest:
+                if row and row.published == newest and (row.modified or "").startswith(FORMAT):
                     continue
                 if row and row.retry_at and row.retry_at > self.clock():
                     waiting += 1
                     continue
                 try:
                     modified = row.modified if row else None
-                    products = None if modified == group.modified else self._request(
+                    products = None if modified == _marked(group.modified) else self._request(
                         key, provider.list_products, group.external_id)
                     prices = self._request(key, provider.list_prices, group.external_id)
                     self._save_group(key, group, stamp, products, prices)
@@ -183,7 +189,7 @@ class SealedPriceSync:
             if all(group.external_id in tried for group in groups):
                 self._mark(key, synced_at=self.clock())
         if not waiting:
-            self._mark(key, published=newest)
+            self._mark(key, published=newest, modified=FORMAT)
 
     def _believable(self, stamp: datetime) -> datetime:
         """An absurd update time counts as today's, so that updates carry on."""
@@ -219,9 +225,10 @@ class SealedPriceSync:
     # Database
 
     def _published(self, key: str) -> str | None:
+        """The update saved in full; None too while card prices are still to be read."""
         with self.open_session() as session, session.begin():
             state = session.get(SealedSync, (key, ""))
-            return state.published if state else None
+            return state.published if state and state.modified == FORMAT else None
 
     def _take_lease(self, key: str) -> bool:
         try:
@@ -306,10 +313,17 @@ class SealedPriceSync:
             for row in session.scalars(select(SealedPriceRecord).where(
                     SealedPriceRecord.sealed_product_id.in_(ids))):
                 old.setdefault(row.sealed_product_id, []).append(row)
+            listed_cards = {info.external_id: info for info in products.cards} if products else {}
+            cards = {card.external_id: card for card in session.scalars(
+                select(CardListPrice).where(
+                    CardListPrice.provider == key,
+                    or_(CardListPrice.group_id == group.external_id,
+                        CardListPrice.external_id.in_(list(listed_cards)))))}
             # An empty answer is not believed when there is saved data it would remove.
-            if products and not products.listed and links:
+            if products and not products.listed and (links or cards):
                 raise ProviderResponseError("Empty product list")
-            if not prices and any(row.market is not None for rows in old.values() for row in rows):
+            if not prices and (any(row.market is not None for rows in old.values() for row in rows)
+                               or any(card.price is not None for card in cards.values())):
                 raise ProviderResponseError("Empty price list")
 
             sets: dict[str, list[CardSet]] = {}
@@ -373,14 +387,38 @@ class SealedPriceSync:
             session.add_all(records)
             self._record_history(session, product_ids, records, now)
 
+            self._save_cards(session, key, group, products, listed_cards, cards, prices, now)
+
             state = session.get(SealedSync, (key, group.external_id))
             if state is None:
                 state = SealedSync(provider=key, group_id=group.external_id)
                 session.add(state)
             state.published, state.synced_at = stamp.isoformat(), now
             if products:
-                state.modified = group.modified
+                state.modified = _marked(group.modified)
             state.request_count, state.lease_until = 0, None  # No longer failing.
+
+    def _save_cards(self, session: Session, key: str, group: SealedGroup,
+                    products: ProductList | None, listed: dict, cards: dict,
+                    prices: dict[str, SealedPrice], now: datetime) -> None:
+        """The group's single cards. One gone from a fresh list is removed, price and all."""
+        if products:
+            for external_id, card in list(cards.items()):
+                if external_id not in listed:
+                    session.delete(card)
+                    del cards[external_id]
+            for external_id, info in listed.items():
+                card = cards.get(external_id)
+                if card is None:
+                    card = cards[external_id] = CardListPrice(provider=key, external_id=external_id)
+                    session.add(card)
+                card.group_id, card.number, card.name = group.external_id, info.number, info.name
+        for external_id, card in cards.items():
+            price = prices.get(external_id)
+            card.price = price.lowest_market if price else None
+            card.several = bool(price and price.versions > 1)
+            card.set_name = (group.card_set_name or group.set_name)[:255]
+            card.saved_at = now
 
     def _record_history(self, session: Session, product_ids: list[str],
                         records: list[SealedPriceRecord], now: datetime) -> None:

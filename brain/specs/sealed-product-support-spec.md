@@ -343,6 +343,74 @@ start the app"). No existing test may change; if one must, stop and ask the user
 Tests: additions to `backend/tests/test_cards_set_names.py`, a `test_sealed_*.py` file
 and `scripts/test_sealed.mjs`. Then the full regression suite once and a tester check.
 
+## Change 4: sorting search results
+
+Status: **approved by the user on 2026-12-26**, including the two test changes, stopping
+the app, and applying migration `0009` to the development database after a backup, once
+the tester passes. Requested the same day: sort by highest to lowest, lowest to highest, alphabetically and card
+number.
+
+**What was checked.** Card search answers carry no prices, and only 4 of the 150 saved
+cards have one. The daily price list already downloaded for sealed products also
+covers single cards. In three sampled sets, 467 of 468 cards were found in it by
+number and had a price. A simple name rule links 148 of the 206 card sets to it. Most
+of the rest are promos, McDonald's collections and trainer kits.
+
+**The choices**, in a "Sort by" list on the search page, for All, Cards and Sealed:
+
+- Best match: today's order, and still the default.
+- Price: high to low, and Price: low to high.
+- Name: A to Z.
+- Card number: 1, 2, 10, then lettered numbers such as TG01. Equal numbers: newest set
+  first. Sealed products have no number and come after the cards.
+
+**Rules**
+
+- A chosen sort covers every match, not only the page shown. In All, cards and sealed
+  products form one sorted list of 24 per page instead of alternating.
+- Items without a price come last in both price orders and say "Price unavailable".
+  They are never treated as $0.
+- A card can have several versions. Its price here is the lowest market price among
+  the versions of that exact card, shown as "From $X" when there are several. Special
+  pattern versions listed as separate products do not count towards it.
+- A price is linked to a card only when set, number and name all agree. Otherwise it is
+  unavailable, never guessed.
+- These prices are for searching. The card page, portfolio, history and analytics keep
+  their own prices, so a small difference is possible, and no saved number changes.
+- Card tiles show the price in every view.
+- The choice is in the address and survives paging, filters, reload, Back and signing
+  in. Changing it returns to page 1. If one source fails, the other is still shown
+  sorted, with the present message.
+
+**Design**
+
+- Migration `0009`: one new table of card list prices (set, number, name, lowest market
+  price, whether there are several versions, when saved). It changes no existing table
+  or row. Applying it to the development database needs a backup and the user's yes.
+- The daily download saves these prices from the files it already reads. No request is
+  added per day. The first run after the update reads the product lists once more,
+  about 450 requests, inside the existing limits.
+- A new `GET /search` answers sorted searches for all three views from the card search
+  and the saved sealed list. Without a sort, the pages make exactly today's requests.
+- The text, set-name and filter rules, the 10-set limit and the saved answers are
+  shared with the present search. No extra request to the card provider for a sort.
+
+**Not included:** the dashboard, which already sorts by value, profit, name, quantity
+and date, and sorting by profit or release date in search.
+
+**Tests:** `backend/tests/test_search_sort.py`, additions to the sealed sync tests in a
+new file, `scripts/test_search_sort.mjs` and `tests/e2e/search-sort.spec.ts`. Existing
+tests that must change:
+
+1. `test_revision_chain` in `backend/tests/test_sessions.py`: newest migration `0008`
+   becomes `0009`.
+2. The round trip in `backend/tests/test_sealed_migration.py`: it applies later
+   migrations and then expects only the tables of `0008`. It must undo them first. No
+   check changes.
+
+`scripts/e2e_sealed.py`, a helper, also gets made-up card prices. If anything else is
+forced, stop and ask the user. Then the full regression suite once, and a tester check.
+
 ## Acceptance criteria
 
 1. Sealed products can be found by name, set and type, alone and in one list with

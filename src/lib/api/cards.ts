@@ -4,6 +4,8 @@ import { ApiError } from "./errors";
 export type CardItem = {
   id: string; name: string; number: string; set_id: string | null; set_name: string;
   image_url: string | null;
+  /** From the daily price list, in search results only; left out when there is none. */
+  price?: string; price_from?: boolean;
 };
 export type CardSearchResult = {
   cards: CardItem[]; page: number; page_size: number; total: number | null;
@@ -39,12 +41,17 @@ const shape = (fields: Record<string, Check>): Check => value =>
 const item = {
   id: text, name: text, number: text, set_id: optional(text), set_name: text, image_url: optional(text),
 };
+/** A card in search results. */
+export const isCardResult = shape({
+  ...item, price: value => value === undefined || amount(value),
+  price_from: value => value === undefined || flag(value),
+});
 const price = shape({
   source: text, currency: text, printing: text, low: optional(amount), mid: optional(amount),
   high: optional(amount), market: optional(amount), updated_at: optional(text),
 });
 const searchResult = shape({
-  cards: list(shape(item)), page: count, page_size: value => count(value) && value !== 0,
+  cards: list(isCardResult), page: count, page_size: value => count(value) && value !== 0,
   total: optional(count), has_more: flag, stale: flag, incomplete: flag,
   data_source: value => value === undefined || text(value),
   more_sets: value => value === undefined || flag(value),

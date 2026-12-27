@@ -4,7 +4,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
-    Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint,
+    Boolean, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -68,6 +68,23 @@ class SealedPriceHistory(Base):
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
     market: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))  # Null: no price found.
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    saved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class CardListPrice(Base):
+    """A single card as the daily price list has it. Only search shows these prices."""
+
+    __tablename__ = "card_list_prices"
+    __table_args__ = (Index("ix_card_list_prices_group", "provider", "group_id"),)
+
+    provider: Mapped[str] = mapped_column(String(50), primary_key=True)
+    external_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    group_id: Mapped[str] = mapped_column(String(100), nullable=False)  # The provider's.
+    set_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    number: Mapped[str] = mapped_column(String(50), nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))  # The lowest market price.
+    several: Mapped[bool] = mapped_column(Boolean, nullable=False)  # Versions with a price.
     saved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 

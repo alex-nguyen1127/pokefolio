@@ -6,7 +6,7 @@ from app.models.card_data import (
     CardSetExternalId,
 )
 from app.models.sealed import (
-    SealedExternalId, SealedPriceHistory, SealedPriceRecord, SealedProduct, SealedSync,
+    CardListPrice, SealedExternalId, SealedPriceHistory, SealedPriceRecord, SealedProduct, SealedSync,
 )
 from app.models.session import Session
 from app.models.transaction import Transaction
@@ -17,4 +17,5 @@ __all__ = [
     "CardSet", "CardExternalId", "CardSetExternalId", "CardPriceRecord", "CardPriceHistory",
     "CardApiCache",
     "SealedProduct", "SealedExternalId", "SealedPriceRecord", "SealedPriceHistory", "SealedSync",
+    "CardListPrice",
 ]

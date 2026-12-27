@@ -61,8 +61,8 @@ def _summary(product: SealedProduct, price: SealedPriceRecord | None) -> dict:
     }
 
 
-def search_sealed(session: Session, *, q: str | None, set_id: str | None,
-                  type: str | None, page: int) -> dict:
+def _conditions(session: Session, q: str | None, set_id: str | None,
+                type: str | None) -> list:
     filters = []
     if q:
         needle = q.lower().replace("’", "'").replace("é", "e")
@@ -81,10 +81,34 @@ def search_sealed(session: Session, *, q: str | None, set_id: str | None,
         filters.append(_set_key() == set_id)
     if type:
         filters.append(SealedProduct.type == type)
+    return filters
+
+
+def _default_order():
+    return *_newest_first(), func.lower(SealedProduct.name), SealedProduct.id
+
+
+def all_matches(session: Session, *, q: str | None, set_id: str | None,
+                type: str | None) -> list[dict]:
+    """Every matching product in the order of the unsorted search, for sorting."""
+    filters = _conditions(session, q, set_id, type)
+    products = session.scalars(
+        select(SealedProduct).where(*filters).order_by(*_default_order())).all()
+    prices = _prices(session, [product.id for product in products])
+    return [_summary(product, prices.get(product.id)) for product in products]
+
+
+def first_download_complete(session: Session) -> bool:
+    return _downloaded(session)
+
+
+def search_sealed(session: Session, *, q: str | None, set_id: str | None,
+                  type: str | None, page: int) -> dict:
+    filters = _conditions(session, q, set_id, type)
     total = session.scalar(select(func.count()).select_from(SealedProduct).where(*filters))
     products = session.scalars(
         select(SealedProduct).where(*filters)
-        .order_by(*_newest_first(), func.lower(SealedProduct.name), SealedProduct.id)
+        .order_by(*_default_order())
         .limit(PAGE_SIZE).offset((page - 1) * PAGE_SIZE)).all()
     prices = _prices(session, [product.id for product in products])
     return {

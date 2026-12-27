@@ -6,9 +6,10 @@ import { useId, useRef, useState, type ComponentType, type FormEvent, type React
 import { getCardFilters, getCardSets, searchCards, type CardItem, type CardSearchResult, type CardSet } from "../../lib/api/cards";
 import { ApiError } from "../../lib/api/errors";
 import {
-  EMPTY_SEARCH, MAX_PAGE, canSearch, cardPath, parseSearch, searchPath, searchQuery,
-  type CardSearchState,
+  EMPTY_SEARCH, MAX_PAGE, SORTS, canSearch, cardPath, parseSearch, searchPath, searchQuery,
+  type CardSearchState, type Sort,
 } from "../../lib/cards/search";
+import { money } from "../../lib/portfolio/format";
 import { CardImage } from "./card-image";
 import { cardErrorMessage, useCardRequest, useSignInRedirect } from "./use-card-request";
 import {
@@ -42,6 +43,22 @@ function Choice({ label, value, options, all, onChange, ref }: {
         {/* Keep the address bar's choice visible while the list loads or if it failed. */}
         {value && !options.includes(value) && <option value={value}>{value}</option>}
         {options.map(option => <option key={option} value={option}>{option}</option>)}
+      </select>
+    </div>
+  );
+}
+
+/** "Sort by", beside the filters of each search. */
+export function SortChoice({ value, options, onChange }: {
+  value: Sort | undefined; options: Sort[]; onChange: (sort: Sort | undefined) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="min-w-0">
+      <label htmlFor={id} className="text-sm font-medium">Sort by</label>
+      <select id={id} value={value ?? ""} onChange={event => onChange((event.target.value || undefined) as Sort | undefined)} className={fieldClass}>
+        <option value="">Best match</option>
+        {options.map(option => <option key={option} value={option}>{SORTS[option]}</option>)}
       </select>
     </div>
   );
@@ -83,7 +100,9 @@ export function CardFailure({ error, path, retry }: { error: ApiError; path: str
 
 export const MORE_SETS = "More sets match your words than are shown. Choose a set to see the rest.";
 
-export function CardWarning({ data, retry }: { data: CardSearchResult; retry: () => void }) {
+export function CardWarning({ data, retry }: {
+  data: Pick<CardSearchResult, "stale" | "incomplete" | "more_sets">; retry: () => void;
+}) {
   const more = data.more_sets && <p role="status" className="mt-4 text-sm text-slate-600">{MORE_SETS}</p>;
   if (!data.stale && !data.incomplete) return more || null;
   return (
@@ -105,6 +124,7 @@ export function CardTile({ card, state }: { card: CardItem; state: CardSearchSta
         <CardImage url={card.image_url} alt="" />
         <span className="mt-2.5 block break-words text-sm font-semibold">{card.name}</span>
         <span className="mt-0.5 block break-words text-xs leading-5 text-slate-600">{card.set_name} · #{card.number}</span>
+        <span className="mt-0.5 block text-sm">{card.price === undefined ? "Price unavailable" : `${card.price_from ? "From " : ""}${money(card.price)}`}</span>
       </Link>
     </li>
   );
@@ -120,12 +140,18 @@ export function ResultPages({ page, pages, more, turn }: { page: number; pages: 
   );
 }
 
-/** ``Results`` takes the place of the card results, to show them with something else. */
-export function CardSearch({ Results }: { Results?: ComponentType<ResultsProps> } = {}) {
+/**
+ * ``Results`` takes the place of the card results, to show them with something else.
+ * A sorted search is asked for by ``Results``, which ``again`` repeats and which
+ * names the card data's source.
+ */
+export function CardSearch({ Results, again, source }: {
+  Results?: ComponentType<ResultsProps>; again?: () => void; source?: string | null;
+} = {}) {
   const state = parseSearch(useSearchParams());
   const path = searchPath(state);
   const query = canSearch(state) ? searchQuery(state) : null;
-  const results = useCardRequest(query, searchCards);
+  const results = useCardRequest(state.sort ? null : query, searchCards);
   const sets = useCardRequest("sets", loadSets);
   const filters = useCardRequest("filters", loadFilters);
   const [draft, setDraft] = useState(state.q);
@@ -159,7 +185,7 @@ export function CardSearch({ Results }: { Results?: ComponentType<ResultsProps> 
     const current = latest();
     if (searchPath(next) === searchPath(current)) {
       // Repeat the search on screen; one that has not rendered yet is already on its way.
-      if (searchPath(current) === path) results.retry();
+      if (searchPath(current) === path) (current.sort ? again : results.retry)?.();
       return;
     }
     if (next.q !== current.q) {
@@ -202,7 +228,8 @@ export function CardSearch({ Results }: { Results?: ComponentType<ResultsProps> 
   const shownSets = allSets.filter(set =>
     set.id === state.set || fold(`${set.name} ${set.series ?? ""}`).includes(needle));
   const data = results.data;
-  if (data?.data_source && data.data_source !== dataSource) setDataSource(data.data_source);
+  const named = source ?? data?.data_source;
+  if (named && named !== dataSource) setDataSource(named);
   const pages = data && data.total !== null ? Math.max(1, Math.ceil(data.total / data.page_size)) : null;
   const beyond = data && data.cards.length === 0 && state.page > 1;
 
@@ -267,6 +294,8 @@ export function CardSearch({ Results }: { Results?: ComponentType<ResultsProps> 
           <Choice ref={raritySelect} label="Rarity" all="All rarities" value={state.rarity} options={filters.data?.rarities ?? []} onChange={choose("rarity")} />
           <Choice label="Card type" all="All card types" value={state.category} options={filters.data?.categories ?? []} onChange={choose("category")} />
           <Choice label="Pokémon type" all="All Pokémon types" value={state.type} options={filters.data?.types ?? []} onChange={choose("type")} />
+          <SortChoice value={state.sort} options={Object.keys(SORTS) as Sort[]}
+            onChange={sort => go({ ...latest(), q: typed(), page: 1, sort })} />
         </div>
         {/* One line stays reserved, so the page does not move when loading ends. */}
         <div className="flex min-h-5 flex-wrap gap-x-4">

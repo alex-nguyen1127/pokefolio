@@ -302,3 +302,40 @@ Run: `cd backend && .venv/bin/python -m unittest discover -s tests -p 'test_card
 
 Test counts: backend 348, sealed pages 28, browser 69 on `next dev` and on a
 production build.
+
+## Change 4: sorting search results
+
+For [[sealed-product-support-spec]].
+
+- "Sort by" on All, Cards and Sealed (`?sort=`, left out for Best match). Sealed
+  has no "Card number", as products have none.
+- `GET /search` returns one sorted list (`services/search.py`); the pages without a
+  sort ask what they asked before.
+- Migration `0009` adds `card_list_prices`, filled from the files the daily
+  download already reads. A card links only when set, number and name agree
+  (`services/card_prices.py`). Card tiles in search show the price, "From" the
+  lowest version, or "Price unavailable".
+
+Request counts: the first run after the update makes about 446 requests (stamp,
+groups, two per group for 222 groups), inside the 1,000 a day. Later days are as
+before.
+
+Linking on the saved real data: 178 of 206 card sets link to a group. Cards priced:
+Prismatic Evolutions 180/180, Brilliant Stars 186/186, Base Set 100/102 (Machamp
+is not in the price list; "Impostor"/"Imposter Professor Oak" differ in spelling).
+Unlinked sets (28): the 20 trainer kits (one group holds two half decks with
+overlapping numbers), Best of game, Poké Card Creator Pack, Unseen Forces Unown
+Collection, Pokémon Futsal 2020, Miscellaneous Promos, Sample, W Promotional,
+Yellow A Alternate.
+
+Existing tests changed, as the spec allows: the expected head in
+`test_sessions.py` is `0009`; the round trip in `test_sealed_migration.py` undoes
+and reapplies later migrations. No check changed. `scripts/e2e_sealed.py` also
+saves made-up card prices.
+
+Run: `npm run test:search-sort`, `npm run test:e2e -- --grep "portfolio-3[789]"`,
+`cd backend && .venv/bin/python -m unittest discover -s tests -p 'test_search_sort.py'`
+(also `-p 'test_sealed_card_prices.py'`). The app applies `0009` when next updated.
+
+Test counts: backend 365, sealed pages 28, sorted search 9, browser 72 on
+`next dev` and on a production build.

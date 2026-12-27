@@ -19,6 +19,7 @@ from app.api.routes.cards import router as cards_router
 from app.api.routes.health import router as health_router
 from app.api.routes.portfolio import router as portfolio_router
 from app.api.routes.sealed import router as sealed_router
+from app.api.routes.search import router as search_router
 
 
 @asynccontextmanager
@@ -57,3 +58,4 @@ app.include_router(portfolio_router)
 app.include_router(auth_router)
 app.include_router(cards_router)
 app.include_router(sealed_router)
+app.include_router(search_router)

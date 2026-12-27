@@ -1,4 +1,24 @@
-FAIL: sealed product support, Change 3, after fix round 2 (two low cases worse than ab5a8d3; the rewritten spec is met). Details below.
+PASS: sealed product support, Change 4, sorting search results (one low defect, one older scroll fault). Details below.
+
+## Change 4: sorting search results
+
+PASS. Uncommitted on 9a16d6a, checked 2026-12-26 against [[sealed-product-support-spec]] and [[sealed-product-support-build]].
+
+Required runs, all exit 0: lint, tsc, backend discovery 365, test:cards 34, test:sealed 28, test:search-sort 9, cards/sealed/session/sorting browser specs 32 on development and 32 on production. The builder's full-suite logs all show exit 0 and nothing had changed after that run.
+
+Evidence
+- Prices (real samples, own matcher): Prismatic Evolutions 180/180 and Brilliant Stars 186/186 priced, Base Set 100/102 (Machamp absent, "Impostor"/"Imposter Professor Oak" spelled differently: both unavailable). The 5 places my matcher differed (Prismatic 122-125, Nidoran male) the app was right. No card took another card's, set's or pattern's price. 178 of 206 sets link by name, no group shared by two sets. Only three sets' cards could be checked card by card.
+- Order: own reference, 3,600 walks (6,400 pages) plus 720 with a cursor provider and 360 partial failures: no differences.
+- Without a sort: 4,800 card searches equal to 9a16d6a apart from price fields, same provider requests.
+- Download, fault by fault: saved sealed prices and list state kept, re-read once, resumes after failure and after the daily cap, empty answers not believed, provider without card prices settles.
+- Migration 0009: SQLite and PostgreSQL, existing schema and rows unchanged, matches models, down and up twice.
+- PostgreSQL, 2,000 cards and 3,000 products: sorted search 48-142 ms, no provider request for a sort. Signed out and ended session 401; invalid values 422.
+- Browser at 360 and 1280: sorts by mouse and keyboard, paging, filters, reload, open card and product and back, source failures and Try again, session recheck, sign-in return, view switching. Card number chosen then Sealed shows Best match and offers no number sort.
+- Existing tests: only the head revision and the migration round trip changed; no check lost.
+
+Defects
+- Low: when no plain product exists, a lone "(Prerelease)", "(Staff)" or "(Jumbo)" product prices the card (backend/app/services/card_prices.py, _choose; reproduced by calling it). Not seen in the three sampled sets.
+- Low, older: at 360 px, Back from a sealed product scrolls 248 px lower than left; same without a sort and at 9a16d6a.
 
 ## Change 3: three fixes to set name search
 
