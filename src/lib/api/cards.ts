@@ -7,7 +7,7 @@ export type CardItem = {
 };
 export type CardSearchResult = {
   cards: CardItem[]; page: number; page_size: number; total: number | null;
-  has_more: boolean; stale: boolean; incomplete: boolean; data_source?: string;
+  has_more: boolean; stale: boolean; incomplete: boolean; data_source?: string; more_sets?: boolean;
 };
 export type CardSet = { id: string; name: string; series: string | null };
 export type CardSets = { sets: CardSet[]; stale: boolean; incomplete: boolean };
@@ -47,6 +47,7 @@ const searchResult = shape({
   cards: list(shape(item)), page: count, page_size: value => count(value) && value !== 0,
   total: optional(count), has_more: flag, stale: flag, incomplete: flag,
   data_source: value => value === undefined || text(value),
+  more_sets: value => value === undefined || flag(value),
 });
 const sets = shape({
   sets: list(shape({ id: text, name: text, series: optional(text) })), stale: flag, incomplete: flag,

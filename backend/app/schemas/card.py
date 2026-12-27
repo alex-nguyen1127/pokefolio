@@ -24,6 +24,7 @@ class CardSearchResponse(BaseModel):
     stale: bool
     incomplete: bool
     data_source: str
+    more_sets: bool = False  # Left out unless more sets matched than were searched.
 
 
 class CardSetItem(BaseModel):

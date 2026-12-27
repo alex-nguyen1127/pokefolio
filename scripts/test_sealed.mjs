@@ -569,3 +569,21 @@ test('Sealed has its list again at once after another page’s address, and only
   await leave(); await back('/dashboard/cards?kind=sealed&q=other');
   assert.equal(items(), 0, 'another search never shows it');
 });
+
+test('set names: the hint, the more-sets note in All, Cards and pulls, and the Sealed failure wording', async () => {
+  const many = { ...cards, more_sets: true };
+  for (const path of ['/dashboard/cards?q=te', '/dashboard/cards?kind=card&q=te']) {
+    await all({ 'GET /api/cards': many, 'GET /api/sealed': found([]) }, path);
+    assert.match(text(), /Card or set name, at least 2 characters/);
+    assert.match(text(), /More sets match your words than are shown/, path);
+  }
+  await all({ 'GET /api/cards': cards, 'GET /api/sealed': found([]) });
+  assert.equal(text().includes('More sets match'), false);
+  await reset(); serve({ ...lookups, [`GET ${api}/portfolio/sealed/box`]: holding(), 'GET /api/cards': many });
+  await holdingPage(); await press('Add pulled cards');
+  await set('Pulled card name', 'Beta'); await submit('form[role="search"]');
+  assert.match(text(), /More sets match your words than are shown/);
+  await all({ 'GET /api/sealed': failure(500), 'GET /api/sealed/filters': lists }, '/dashboard/cards?kind=sealed&q=te');
+  assert.match(text(), /We couldn’t load sealed products/);
+  assert.equal(text().includes('portfolio data'), false);
+});

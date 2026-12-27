@@ -36,7 +36,8 @@ PokéFolio tracks a Pokémon card portfolio.
   - `/users/{id}/portfolio`, `/portfolio/history`, `/portfolio/{card_id}` (GET),
     `/portfolio/refresh-prices` (POST), owner only. See
     [[portfolio-dashboard-build]]
-  - `/cards`, `/cards/sets`, `/cards/filters`, `/cards/{id}` (GET), signed in only
+  - `/cards`, `/cards/sets`, `/cards/filters`, `/cards/{id}` (GET), signed in only.
+    Search text matches card names and set names (see [[sealed-product-support-build]])
   - `/users/{id}/analytics/performance` and `/analytics/breakdown` (GET), owner
     only. See [[portfolio-analytics-build]]
 - **Sealed products:** backend and pages are built. Endpoints:

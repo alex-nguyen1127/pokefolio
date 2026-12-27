@@ -245,3 +245,24 @@ Run: `npm run test:e2e -- --grep "portfolio-(2[4-9]|3[0-5])"`.
 Test counts after fix round 2: backend 320, sealed pages 26, browser 68 on `next
 dev` and on a production build, run while local time was behind UTC; the sealed
 browser specs also pass with `TZ=UTC`.
+
+## Change 2: searching by set name finds the set's cards
+
+See "Change 2" in [[sealed-product-support-spec]].
+
+- `backend/app/cards/service.py` appends the cards of matching sets to the name
+  matches; `set_names.py` does the word matching; `storage.search_saved` does the
+  same for saved cards. No database, adapter or provider text change.
+- A first set-name search costs the name search plus one search per matching set
+  (at most 10); a repeat within 24 hours costs none. A search matching no set is
+  unchanged.
+- `more_sets` is in the response only when more than 10 sets matched.
+- The hint names set search; the Sealed view's failure says "sealed products".
+- Within a set the card source's own order is kept (TCGdex: by number).
+- portfolio-24, 30 and 34 now use a sealed-only word where they expected no cards.
+
+Run: `cd backend && .venv/bin/python -m unittest discover -s tests -p 'test_cards_set_names.py'`,
+`npm run test:sealed`, `npm run test:e2e -- --grep "portfolio-36"`.
+
+Test counts: backend 334, sealed pages 27, browser 69 on `next dev` and on a
+production build.

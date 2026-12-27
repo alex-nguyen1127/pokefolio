@@ -68,17 +68,17 @@ export function Facts({ items }: { items: (readonly [string, string])[] }) {
   );
 }
 
-export function loadMessage(error: ApiError): string {
+export function loadMessage(error: ApiError, what = "your portfolio data"): string {
   if (error.status === 401) return "Your session has ended. Sign in again to continue.";
   if (error.kind === "timeout") return "The request timed out. Please try again.";
   if (error.kind === "network") return "We couldn’t reach the service. Check your connection and try again.";
-  return "We couldn’t load your portfolio data. Please try again.";
+  return `We couldn’t load ${what}. Please try again.`;
 }
 
-export function LoadError({ error, retry, returnTo }: { error: ApiError; retry: () => void; returnTo: string }) {
+export function LoadError({ error, retry, returnTo, what }: { error: ApiError; retry: () => void; returnTo: string; what?: string }) {
   return (
     <div role="alert" className={`mt-4 ${errorClass}`}>
-      <p>{loadMessage(error)}</p>
+      <p>{loadMessage(error, what)}</p>
       {error.status === 401 ?
         <Link href={`/login?${new URLSearchParams({ next: returnTo })}`} prefetch={false} className={linkClass}>Sign in</Link> :
         <button type="button" onClick={retry} className={`mt-2 ${linkClass}`}>Try again</button>}

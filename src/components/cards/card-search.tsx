@@ -81,14 +81,20 @@ export function CardFailure({ error, path, retry }: { error: ApiError; path: str
   );
 }
 
+export const MORE_SETS = "More sets match your words than are shown. Choose a set to see the rest.";
+
 export function CardWarning({ data, retry }: { data: CardSearchResult; retry: () => void }) {
-  if (!data.stale && !data.incomplete) return null;
+  const more = data.more_sets && <p role="status" className="mt-4 text-sm text-slate-600">{MORE_SETS}</p>;
+  if (!data.stale && !data.incomplete) return more || null;
   return (
-    <div role="status" className={`mt-4 ${warningClass}`}>
-      {data.stale && <p>These results may be out of date.</p>}
-      {data.incomplete && <p>The card service couldn’t complete this search, so some matches may be missing.</p>}
-      <button type="button" onClick={retry} className={`mt-2 ${linkClass}`}>Search again</button>
-    </div>
+    <>
+      {more}
+      <div role="status" className={`mt-4 ${warningClass}`}>
+        {data.stale && <p>These results may be out of date.</p>}
+        {data.incomplete && <p>The card service couldn’t complete this search, so some matches may be missing.</p>}
+        <button type="button" onClick={retry} className={`mt-2 ${linkClass}`}>Search again</button>
+      </div>
+    </>
   );
 }
 
@@ -236,7 +242,7 @@ export function CardSearch({ Results }: { Results?: ComponentType<ResultsProps> 
           <label htmlFor={textId} className="text-sm font-medium">Card name</label>
           <input id={textId} type="search" name="q" value={draft} maxLength={100} autoComplete="off" enterKeyHint="search"
             aria-describedby={textHint} onChange={event => setDraft(event.target.value)} className={fieldClass} />
-          <p id={textHint} className="mt-1.5 text-xs text-slate-500">At least 2 characters, or choose a filter.</p>
+          <p id={textHint} className="mt-1.5 text-xs text-slate-500">Card or set name, at least 2 characters, or choose a filter.</p>
         </div>
         <div className="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <div className="min-w-0">

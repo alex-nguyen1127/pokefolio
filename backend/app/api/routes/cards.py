@@ -51,7 +51,7 @@ def _invalid(field: str, message: str) -> HTTPException:
         {"type": "value_error", "loc": ["query", field], "msg": message}])
 
 
-@router.get("", response_model=CardSearchResponse)
+@router.get("", response_model=CardSearchResponse, response_model_exclude_unset=True)
 def search_cards(
     service: Service,
     q: Annotated[str | None, Query(max_length=100)] = None,

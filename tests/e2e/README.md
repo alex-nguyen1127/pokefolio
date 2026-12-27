@@ -123,6 +123,7 @@ exist in a run; longer histories are covered by the backend and Node tests.
 | portfolio-33 | Back to All keeps the scroll position at 360 px, as Cards does | Sealed answers made and delayed by the spec |
 | portfolio-34 | A retry keeps the other list; a page past one end offers page 1 and retry; a sealed 401 returns to the whole search | Sealed search delayed, failed and really refused |
 | portfolio-35 | Back to Sealed keeps the scroll position at 360 and 1280 px, as Cards does | Sealed answers made and delayed by the spec |
+| portfolio-36 | A set's name finds its cards beside its sealed products, in All, Cards and the pull search; the Sealed failure wording | Real backend; `sealed.spec.ts` |
 
 A test leaving a page right after Back must first wait for that page's requests.
 Clicking a link while Next's router is still restoring the Back can make it ignore

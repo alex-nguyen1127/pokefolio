@@ -10,7 +10,7 @@ import { EMPTY_SEARCH, MAX_PAGE, canSearch, parseSearch, searchQuery, type CardS
 import { day, localToday, money, printingName } from "../../lib/portfolio/format";
 import { HISTORY_PATH, sealedHoldingPath } from "../../lib/portfolio/view";
 import { CardImage } from "../cards/card-image";
-import { bySeries } from "../cards/card-search";
+import { MORE_SETS, bySeries } from "../cards/card-search";
 import { cardErrorMessage, useCardRequest, useSignInRedirect } from "../cards/use-card-request";
 import { errorClass, fieldClass, linkClass, primaryButton, secondaryButton, warningClass } from "../cards/styles";
 import { LoadError, panelClass, useOwnerId } from "../portfolio/shared";
@@ -357,6 +357,7 @@ function PullForm({ opening, returnTo, close, changed, saving }: {
               <button type="button" onClick={() => { matches.current?.focus(); results.retry(); }} className={linkClass}>Try again</button>
             </div>
           )}
+          {data?.more_sets && <p role="status" className="mt-2 text-sm text-slate-600">{MORE_SETS}</p>}
           {data && (data.stale || data.incomplete) && <p role="status" className={`mt-2 ${warningClass}`}>Some matches may be missing or out of date. Find card asks again.</p>}
           {cards && cards.length > 0 && (
             <ul className="mt-3 grid gap-2 sm:grid-cols-2">

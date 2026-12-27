@@ -274,6 +274,16 @@ any provider call.
 A search needs at least 2 characters of text or one filter; invalid input is
 `422`. `set` and `card_id` are app IDs. An unknown card is `404`.
 
+Text also matches set names: every typed word must be a whole word of the name
+(case, accents and punctuation ignored). Cards whose own name matches come first,
+then the cards of matching sets (a fully typed name first, then newest), each card
+once. At most 10 sets are searched; `more_sets: true` appears only when more
+matched. Each set is one provider search, saved like the `set` filter's and shared
+with it. With `set` chosen, only that set can match. Matching uses the saved set
+list (`app/cards/set_names.py`). A set that cannot be loaded leaves the answer
+`incomplete`; saved cards are searched by set name too. `total` is null while it
+would need more provider pages to know.
+
 Data comes from the provider named by `CARD_API_PROVIDER` (default `tcgdex`,
 free, no key). `CARD_API_CALLS_PER_MINUTE` defaults to 60 and
 `CARD_API_PAGE_SIZE` to 24. Searches and card details are cached for 24 hours,

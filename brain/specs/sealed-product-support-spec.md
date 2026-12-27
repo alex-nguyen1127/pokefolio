@@ -275,6 +275,45 @@ Also approved by the user the same day, changing no check:
 - `portfolio-31` in `tests/e2e/sealed.spec.ts` waits for its images before it
   removes its made-up answers. It does not ignore errors.
 
+## Change 2: searching by set name finds the set's cards
+
+Status: **approved by the user on 2026-12-26**, including the three test changes below
+and stopping the app. Requested the same day: typing a set's name shows that set's cards next to its sealed products.
+
+- Card search also matches set names. A set matches when every typed word is a whole
+  word in its name, in any order, ignoring case, accents and punctuation. So
+  "prismatic" and "prismatic evolutions" find Prismatic Evolutions, "evolutions" finds
+  both sets with that word, and "fire" does not find Flashfire.
+- Order: cards whose own name matches come first, as today. Then the cards of
+  matching sets, by number: a set whose whole name was typed first, then newest first.
+  A card appears once. The total counts both.
+- It works wherever cards are searched: All, Cards, and adding pulled cards. All keeps
+  alternating cards and sealed products.
+- Rarity, card type and Pokémon type narrow the set's cards too. With a set chosen in
+  the filter, only that set is searched.
+- A search with no matching set behaves, and calls the provider, exactly as today.
+- Each matching set takes one request to the card provider the first time, saved for
+  24 hours in the same place as the set filter's results. At most 10 sets are used,
+  and the page says when more matched and suggests the set filter.
+- If a set's cards cannot be loaded, the rest is shown and marked as incomplete, as
+  today. Saved cards are searched the same way when the provider is unavailable.
+- Matching happens in the app, not in the provider's file, so a replaced card source
+  works the same. No database change.
+- The search box hint says that set names work.
+- Also fixed: a failed Sealed search says "sealed products", not "your portfolio data".
+
+Tests: new `backend/tests/test_cards_set_names.py`, additions to
+`scripts/test_sealed.mjs` and a new browser scenario. Existing tests that must change,
+because they search "synthetic", a word in the made-up card sets' names, and expect no
+cards. All are in `tests/e2e/sealed.spec.ts`:
+
+- `portfolio-24`: expects those cards with the 5 sealed products. Its "No cards match"
+  check moves to a word that only sealed products have.
+- `portfolio-30` and `portfolio-34`: search a word that only sealed products have, with
+  the count that goes with it. What they check stays the same.
+
+Then the full regression suite once, and a tester check.
+
 ## Acceptance criteria
 
 1. Sealed products can be found by name, set and type, alone and in one list with

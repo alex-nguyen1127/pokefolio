@@ -252,7 +252,7 @@ function SealedSearch({ last, keep }: { last: LastSealed | undefined; keep: (las
         <h2 ref={heading} tabIndex={-1} className="rounded text-xl font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-emerald-700">Results</h2>
         <p role="status" data-testid="sealed-status" className="mt-2 text-sm text-slate-600">{status}</p>
         {data && !data.first_download_complete && <p role="status" className={`mt-3 ${warningClass}`}>{STILL_DOWNLOADING}</p>}
-        {results.error && <LoadError error={results.error} returnTo={path} retry={() => { heading.current?.focus(); results.reload(); }} />}
+        {results.error && <LoadError what="sealed products" error={results.error} returnTo={path} retry={() => { heading.current?.focus(); results.reload(); }} />}
         {data && data.products.length > 0 && <Tiles products={data.products} state={state} />}
         {data && data.total > 0 && <Pager page={state.page} pages={pages} turn={turn} />}
       </section>

@@ -1,4 +1,45 @@
-PASS: sealed product support, Change 1 (one combined search), after fix round 2. Details below.
+PASS: sealed product support, Change 2 (searching by set name), with one low defect. Details below.
+
+## Change 2: searching by set name finds the set's cards
+
+PASS, with one low defect. Tested 2026-12-26 21:15-21:27 EST, uncommitted on
+`0924c20`. [[sealed-product-support-spec]], [[sealed-product-support-build]].
+Probes, logs and screenshots: `/tmp/pf-part2-test.8gZTjJ/c4/`.
+
+- Builder's run (`/tmp/pf-c2.oQK1S4/logs/`): every step exited 0; checksums match.
+- No matching set: 6000 random searches, identical to a clean `0924c20` export in
+  responses (ignoring random IDs), provider calls and cache entries.
+- Set names, against a separate reference: 3000 random searches (1799 with sets,
+  375 over the 10-set limit) and 1440 with a cursor provider. Sets, order, each
+  card once, totals, has_more, more_sets, filters, chosen set, stale, saved-card
+  fallback and recovery after failed sets agree.
+- Provider use: a repeat costs no request; entries are shared both ways with the
+  set filter. Eight simultaneous searches on `pokefolio_test` gave one answer with
+  11 requests and no connection held during a call. Slow sets (1.5 s each) give 6
+  of 10 after 10 s, then all 10. Request limit, 429, pause and HTTP 500 are marked
+  incomplete and recover.
+- Matching: case, accents, apostrophes, numbers, short and punctuation-only text,
+  100 characters pass (101 is refused). "sword and shield" does not find "Sword &
+  Shield", as the whole-word rule says.
+- Browser at 360 and 1280 px: All, Cards, pull search, paging, Back (same as
+  Cards), note, hint and Sealed message. Screenshots viewed; no overflow.
+- Tests: only portfolio-24, 30, 34 changed, as described; 36 and the
+  `test_sealed.mjs` test are additions.
+- Runs: lint, tsc, `test_cards_*.py` 91, test:cards 34, test:sealed 27, browser
+  specs 29 of 29 on dev and on production. No failures.
+
+### Defect, Low: one hanging set starves the others
+
+Ten sets match, and the request for the first one (newest) never answers. Each
+search spends the 10 s on it and asks no other set, so with nothing saved the
+result is empty and "incomplete" every time (reproduced three times,
+`c4/starve.py`). Three such searches also pause the card provider for 60 s (the
+existing rule). The spec says the rest is shown. It works when the set answers
+with an error. `backend/app/cards/service.py`, `_add_sets`: sets are asked one
+after another on one shared deadline.
+
+Not verified: the real card provider and its timings; a saved-card fallback with
+rarity or type filters; more_sets in the browser used a stubbed flag.
 
 ## Change 1: one combined search
 

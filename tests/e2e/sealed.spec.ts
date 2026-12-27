@@ -100,8 +100,9 @@ test("portfolio-24 all, cards and sealed search keep their view through reload, 
   await page.goto("/dashboard/cards");
   await expect(listed(page)).toHaveText("Enter at least 2 characters or choose a filter to search.");
   await page.goto("/dashboard/cards?q=synthetic");
-  await expect(listed(page)).toHaveText("Page 1 of 1 · 5 sealed products");
-  await expect(results(page).getByRole("listitem")).toHaveCount(5);
+  // "synthetic" is a word of both card sets' names, so their 34 cards are found too.
+  await expect(listed(page)).toHaveText("Page 1 of 2 · 34 cards and 5 sealed products");
+  await expect(results(page).getByRole("listitem")).toHaveCount(29);
   await expect(results(page).getByRole("link", { name: /^Sealed/ })).toHaveCount(5);
   await expect(show(page, "All")).toBeChecked();
   await fits(page);
@@ -109,6 +110,11 @@ test("portfolio-24 all, cards and sealed search keep their view through reload, 
   await show(page, "All").focus();
   await page.keyboard.press("ArrowRight");
   await expect(page).toHaveURL("/dashboard/cards?kind=card&q=synthetic");
+  await expect(listed(page)).toHaveText("Page 1 of 2 · 34 cards");
+  await expect(results(page).getByRole("link", { name: /^Sealed/ })).toHaveCount(0);
+  // Only sealed products have "booster".
+  await field(page, "Card name").fill("booster");
+  await main(page).getByRole("search", { name: "Cards" }).getByRole("button", { name: "Search", exact: true }).click();
   await expect(listed(page)).toHaveText("No cards match your search.");
   await expect(results(page).getByRole("link", { name: /^Sealed/ })).toHaveCount(0);
   await choose(page, "All");
@@ -360,12 +366,12 @@ test("portfolio-30 the list appears once, survives a failure, and a lost session
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
     await page.route(url => url.pathname === "/api/sealed", async route => { await gate; await route.continue(); });
-    await page.goto("/dashboard/cards?q=synthetic");
+    await page.goto("/dashboard/cards?q=booster");
     await expect(listed(page)).toHaveText("Searching sealed products…");
     await expect(items).toHaveCount(0);
     release();
-    await expect(listed(page)).toHaveText("Page 1 of 1 · 5 sealed products");
-    await expect(items).toHaveCount(5);
+    await expect(listed(page)).toHaveText("Page 1 of 1 · 2 sealed products");
+    await expect(items).toHaveCount(2);
     await fits(page);
     await page.unrouteAll();
   }
@@ -562,12 +568,12 @@ test("portfolio-34 retries keep the list, a late page offers page 1, and a seale
   // Cards fail on a page past the end of the products.
   auth.allow("/api/cards", 503);
   await page.route(url => url.pathname === "/api/cards", route => route.fulfill({ status: 503, json: { detail: "Unavailable" } }));
-  await page.goto("/dashboard/cards?q=synthetic&page=3");
+  await page.goto("/dashboard/cards?q=booster&page=3");
   await expect(listed(page)).toHaveText("No sealed products on page 3.");
   await expect(button(page, "Try again")).toBeVisible();
   await page.unrouteAll();
   await button(page, "Go to page 1").click();
-  await expect(listed(page)).toHaveText("Page 1 of 1 · 5 sealed products");
+  await expect(listed(page)).toHaveText("Page 1 of 1 · 2 sealed products");
   await expect(main(page).getByText(/^Loading (sets|filters)…$/)).toHaveCount(0);
 
   // The session ends after the cards have answered and before the products have.
@@ -585,6 +591,45 @@ test("portfolio-34 retries keep the list, a late page offers page 1, and a seale
   await signIn(page, credentials);
   await expect(page).toHaveURL(search);
   await expect(listed(page)).toHaveText("Page 2 of 2 · 30 cards");
+});
+
+test("portfolio-36 a set's name finds its cards beside its sealed products", async ({ page, auth, baseURL }) => {
+  const { user, post } = await setup(page, auth, baseURL!);
+  await post({ sealed_product_id: "sealed-tin", type: "BUY", quantity: 1, price_per_unit: "18.00" });
+  await post({ sealed_product_id: "sealed-tin", type: "OPEN", quantity: 1 });
+  auth.stage("assertions");
+  const items = results(page).getByRole("listitem");
+  await page.goto("/dashboard/cards?q=synthetic+old");
+  await expect(main(page).getByText("Card or set name, at least 2 characters, or choose a filter.")).toBeVisible();
+  await expect(listed(page)).toHaveText("Page 1 of 1 · 4 cards and 2 sealed products");
+  await expect(items).toHaveCount(6);
+  await expect(items.nth(0)).toContainText("Oddmon Noimage");
+  await expect(items.nth(1)).toContainText("Sealed");
+  await expect(items.nth(2)).toContainText("Oddmon Broken");
+  await choose(page, "Cards");
+  await expect(listed(page)).toHaveText("Page 1 of 1 · 4 cards");
+  // Both sets have "synthetic": the newer one first, over two pages.
+  await page.goto("/dashboard/cards?kind=card&q=synthetic");
+  await expect(listed(page)).toHaveText("Page 1 of 2 · 34 cards");
+  await expect(items.first()).toContainText("Testmon 01");
+  await results(page).getByRole("button", { name: "Next", exact: true }).click();
+  await expect(listed(page)).toHaveText("Page 2 of 2 · 34 cards");
+  await expect(items).toHaveCount(10);
+  await expect(items.nth(6)).toContainText("Oddmon Noimage");
+
+  await page.goto("/dashboard/holdings/sealed/sealed-tin");
+  await button(page, "Add pulled cards to opening 1, of " + await today(page)).click();
+  await field(page, "Pulled card name").fill("synthetic old");
+  await button(page, "Find card").click();
+  await expect(main(page).getByTestId("pull-search-status")).toHaveText("Page 1 of 1 · 4 cards");
+
+  auth.allow("/api/sealed", 503);
+  await page.route(url => url.pathname === "/api/sealed", route => route.fulfill({ status: 503, json: { detail: "Unavailable" } }));
+  await page.goto("/dashboard/cards?kind=sealed&q=synthetic+old");
+  await expect(main(page).getByRole("alert")).toContainText("We couldn’t load sealed products.");
+  await expect(main(page)).not.toContainText("your portfolio data");
+  await page.unrouteAll();
+  expect(user).toBeTruthy();
 });
 
 const LONG = "W".repeat(120);
