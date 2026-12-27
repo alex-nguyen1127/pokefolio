@@ -244,7 +244,7 @@ with `date`, `total_cost`, `priced_cost`, `realized_profit`, `value` and
 `tz` and uses current prices and every transaction, so it equals the dashboard.
 Ranges are calendar months. `all` is weekly past two years.
 
-`GET /users/{id}/analytics/breakdown`: `owned_count`; `totals` (the dashboard's,
+`GET /users/{id}/analytics/breakdown`: `owned_count`; `has_history` (any transaction of the kind); `totals` (the dashboard's,
 plus `total_cost` and `total_profit`); `allocation` with `set`, `card` and
 `rarity` lists of `id`, `name`, `set_name`, `card_number`, `value`,
 `percentage`; `best` and `worst`, each with `by_percentage` and `by_amount`
@@ -274,6 +274,23 @@ any provider call.
 A search needs at least 2 characters of text or one filter; invalid input is
 `422`. `set` and `card_id` are app IDs. An unknown card is `404`.
 
+Text also matches set names: every typed word must be a whole word of the name
+(case, accents and punctuation ignored; "and" and "&" count as the same). A set
+also matches when its whole name was typed and every other word is in its saved
+series name, as in "XY Evolutions"; a series name alone does not match its sets.
+Cards whose own name matches come first, then the cards of matching sets (a set
+whose whole name was typed, with or without series words, first, then newest),
+each card once. At most 10 sets are searched; `more_sets: true` appears only
+when more matched. Each set is one provider search, saved like the `set`
+filter's and shared with it. With `set` chosen, only that set can match.
+Matching uses the saved set list and series names (`app/cards/set_names.py`).
+Set calls have no time limit of their own: each gets what is left of the
+request's 10 seconds. A set whose request ran out of time is asked after the
+other sets for 5 minutes, until it loads; the order of results does not change.
+A set that cannot be loaded leaves the answer `incomplete`; saved cards are
+searched by set name too. `total` is null while it would need more provider
+pages to know.
+
 Data comes from the provider named by `CARD_API_PROVIDER` (default `tcgdex`,
 free, no key). `CARD_API_CALLS_PER_MINUTE` defaults to 60 and
 `CARD_API_PAGE_SIZE` to 24. Searches and card details are cached for 24 hours,
@@ -284,6 +301,35 @@ with a pause after a 429 or three failures. Limits assume one worker.
 
 The card endpoints need migration `0005`. Adding or switching a provider is
 described in `brain/card-provider-guide.md`.
+
+## Sealed products (local development only)
+
+Sealed products are copied from a daily price source into the database. Endpoints
+never call the source. All need a signed-in user; portfolio ones are owner only.
+
+- `GET /sealed?q=&set=&type=&page=`, `GET /sealed/filters`, `GET /sealed/{id}`.
+  `q` matches part of a product or set name, and also every product whose set name
+  holds all the typed words ("and", "&", case, accents and punctuation ignored)
+- `POST /users/{id}/portfolio/transactions`: a sealed `BUY`, `SELL` or `OPEN`
+  (`sealed_product_id`), or a card `BUY` with `card_id` and `opened_from`
+- `GET /users/{id}/portfolio/sealed/{product_id}`
+- `kind=card|sealed` on the portfolio, portfolio history and analytics endpoints.
+- `GET /search?sort=&kind=&q=&set=&rarity=&category=&type=&page=`: signed in only.
+  `sort` is `price_desc`, `price_asc`, `name` or `number`; `kind` is `all`, `card`
+  or `sealed`; `type` is the product type for `sealed`, else the Pokémon type.
+  Cards and products come back as one sorted list, unpriced last.
+
+Migration `0009` adds `card_list_prices`: each single card's lowest market price
+from the daily download's own files, linked to a card only when set, number and
+name agree. Search shows these prices; nothing else uses them. The first run after
+the update reads every group's product list once more.
+  Without it they cover both. `/holdings` and `/transactions` stay cards only.
+
+The download runs only with `POKEFOLIO_DAILY_PRICES=true`: once per published
+update, at least 250 ms between requests and at most 1,000 a UTC day. The source
+is chosen by `SEALED_API_PROVIDER` (default in `app/sealed/registry.py`).
+Migration `0008` is required. Its downgrade refuses while sealed transactions or
+openings exist.
 
 ## Database migrations
 

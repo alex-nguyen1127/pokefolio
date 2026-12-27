@@ -12,6 +12,8 @@
     "test:cards": "node scripts/test_cards.mjs",
     "test:portfolio": "node scripts/test_portfolio.mjs",
     "test:analytics": "node scripts/test_analytics.mjs",
+    "test:sealed": "node scripts/test_sealed.mjs",
+    "test:search-sort": "node scripts/test_search_sort.mjs",
     "test:protected": "node scripts/test_protected_pages.mjs",
     "test:dashboard": "node scripts/test_dashboard.mjs",
     "test:dashboard:integration": "backend/.venv/bin/python scripts/test_dashboard_page.py",

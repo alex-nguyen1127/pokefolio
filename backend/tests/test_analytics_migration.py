@@ -19,7 +19,7 @@ from app.db.base import Base
 from app.models import CardPriceHistory
 from app.services.analytics import get_breakdown, get_performance
 from app.services.daily_prices import DailyPriceCheck
-from tests.test_cards_migration import migration, run
+from tests.test_cards_migration import later_migrations, migration, run
 from tests.test_portfolio_migration import EARLIER
 
 SIXTH = "0006_add_transaction_printing_and_date.py"
@@ -47,8 +47,13 @@ def check_round_trip(test, connection):
         run(connection, revision.upgrade)
         test.assertEqual(set(inspect(connection).get_table_names()),
                          tables | {"card_price_history"})
+        later = later_migrations("0007")  # The models describe the newest revision.
+        for each in later:
+            run(connection, each.upgrade)
         test.assertEqual(compare_metadata(MigrationContext.configure(connection),
                                           Base.metadata), [])
+        for each in reversed(later):
+            run(connection, each.downgrade)
         copied = connection.execute(text(
             "SELECT card_id, printing, market, saved_at FROM card_price_history "
             "ORDER BY card_id, printing")).all()
@@ -109,6 +114,8 @@ class PostgreSQLAnalyticsTests(unittest.TestCase):
         with self.engine.begin() as connection:
             for name in (*EARLIER, SIXTH, SEVENTH):
                 run(connection, migration(name).upgrade)
+            for each in later_migrations("0007"):
+                run(connection, each.upgrade)
             user = uuid4()
             connection.execute(text(
                 "INSERT INTO users (id, email, password_hash) VALUES (:id, 'a@example.test', 'x')"),

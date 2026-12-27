@@ -15,8 +15,15 @@ class CardItem(BaseModel):
     image_url: str | None
 
 
+class CardResult(CardItem):
+    """A card in search results, with its price from the daily price list."""
+
+    price: Decimal | None = None  # Left out when there is none.
+    price_from: bool = False  # Left out unless versions have different listings.
+
+
 class CardSearchResponse(BaseModel):
-    cards: list[CardItem]
+    cards: list[CardResult]
     page: int
     page_size: int
     total: int | None
@@ -24,6 +31,7 @@ class CardSearchResponse(BaseModel):
     stale: bool
     incomplete: bool
     data_source: str
+    more_sets: bool = False  # Left out unless more sets matched than were searched.
 
 
 class CardSetItem(BaseModel):

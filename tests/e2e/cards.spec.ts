@@ -41,6 +41,11 @@ async function signIn(page: Page, credentials: Credentials) {
   await form.getByRole("button", { name: "Sign in", exact: true }).click();
 }
 
+/** The combined list is shown, or there is no search: a session is not ended with a sealed request open. */
+const sealedShown = (page: Page) =>
+  expect(main(page).getByRole("region", { name: "Search results" }).getByRole("listitem").first()
+    // Without a search nothing is listed or asked of either source.
+    .or(main(page).getByTestId("search-status").filter({ hasText: /^Enter at least/ }))).toBeVisible();
 const address = (page: Page) => { const url = new URL(page.url()); return `${url.pathname}${url.search}`; };
 
 test("cards-01 signed-out search and card pages return after login, then Browse cards works", async ({ page, auth }) => {
@@ -227,6 +232,7 @@ test("cards-06 a session revoked while browsing returns to the same search after
   const credentials = await auth.seed(); await auth.login(page, credentials);
   await page.goto("/dashboard/cards?q=testmon");
   await expect(status(page)).toHaveText("Page 1 of 2 · 30 cards");
+  await sealedShown(page);
   auth.invalidate(credentials.email, "revoke");
   auth.allow("/api/cards", 401); auth.allow("/api/auth/me", 401);
   auth.stage("redirects");
@@ -260,6 +266,7 @@ test("cards-07 keyboard use and a phone-width screen", async ({ page, auth }) =>
 test("cards-08 signing out on a card page hides card content, including after Back", async ({ page, auth }) => {
   const credentials = await auth.seed(); await auth.login(page, credentials);
   await page.goto("/dashboard/cards?q=testmon");
+  await sealedShown(page);
   await cardLink(page, "Testmon 03").click();
   await main(page).getByRole("link", { name: "Back to search results", exact: true }).click();
   await cardLink(page, "Testmon 04").click();
@@ -324,6 +331,7 @@ test("cards-10 returning to the tab keeps the page without showing it early, and
     await page.setViewportSize({ width, height: 600 });
     await page.goto("/dashboard/cards?q=testmon");
     await expect(status(page)).toHaveText("Page 1 of 2 · 30 cards");
+    await sealedShown(page);
     await expect(select(page, "Set").locator("optgroup")).toHaveCount(2);
     await nameBox(page).fill("unsent text");
     await main(page).getByLabel("Find a set", { exact: true }).fill("old");
@@ -355,6 +363,7 @@ test("cards-10 returning to the tab keeps the page without showing it early, and
   }
 
   await page.goto("/dashboard/cards?q=testmon");
+  await sealedShown(page);
   await cardLink(page, "Testmon 03").click();
   const heading = main(page).getByRole("heading", { level: 1, name: "Testmon 03" });
   await expect(heading).toBeVisible();
@@ -385,6 +394,7 @@ test("cards-11 a sign-out in another tab during a session check never shows the 
   const credentials = await auth.seed(); await auth.login(page, credentials);
   await page.goto("/dashboard/cards?q=testmon");
   await expect(status(page)).toHaveText("Page 1 of 2 · 30 cards");
+  await sealedShown(page);
   const other = await context.newPage();
   await other.goto("/dashboard");
   await expect(other.locator('[data-session-ready="true"]:visible')).toHaveCount(1);
@@ -485,6 +495,7 @@ async function openDashboardThenCards(page: Page) {
   await account(page).getByRole("link", { name: "Browse cards", exact: true }).click();
   await expect(nameBox(page)).toBeVisible();
   await lists;
+  await sealedShown(page);
 }
 
 /** A kept card page asks for its data again when shown; FastAPI refuses an ended session. */
@@ -497,6 +508,7 @@ async function openCard(page: Page, name: string, auth?: { allow(path: string, s
   const lists = listsAnswered ? answers(page, ...CARD_LISTS) : undefined;
   await page.goto("/dashboard/cards?q=testmon");
   await lists;
+  await sealedShown(page);
   await cardLink(page, name).click();
   await expect(cardHeading(page, name)).toBeVisible();
   auth?.allow(`/api/cards/${new URL(page.url()).pathname.split("/").at(-1)}`, 401);
@@ -569,6 +581,7 @@ test("cards-13 Back from the home page after signing out elsewhere never shows a
     if (destination === "search") {
       await page.goto("/dashboard/cards?q=testmon");
       await expect(status(page)).toHaveText("Page 1 of 2 · 30 cards");
+      await sealedShown(page);
     } else if (destination === "card") await openCard(page, "Testmon 03", auth);
     await brand(page).click();
     await expect(page).toHaveURL("/");
@@ -594,6 +607,7 @@ test("cards-14 a page shown again by any route is hidden until checked, then kep
   auth.stage("history");
   await page.goto("/dashboard/cards?q=testmon");
   await expect(status(page)).toHaveText("Page 1 of 2 · 30 cards");
+  await sealedShown(page);
   await main(page).getByLabel("Find a set", { exact: true }).fill("old");
   await account(page).getByRole("link", { name: "Dashboard", exact: true }).click();
   await expect(welcome(page)).toBeVisible();
@@ -680,6 +694,7 @@ test("cards-14 a page shown again by any route is hidden until checked, then kep
   await auth.login(page, credentials);
   await page.goto("/dashboard/cards?q=testmon");
   for (const name of ["Testmon 01", "Testmon 02", "Testmon 03", "Testmon 04", "Testmon 05"]) {
+    await sealedShown(page);
     await cardLink(page, name).click();
     await expect(cardHeading(page, name)).toBeVisible();
     await main(page).getByRole("link", { name: "Back to search results", exact: true }).click();

@@ -16,6 +16,7 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.cards.set_names import match_sets
 from app.cards.types import CardDetail, CardSummary, SearchQuery
 from app.models import (
     Card, CardApiCache, CardExternalId, CardPriceHistory, CardPriceRecord, CardSet,
@@ -213,12 +214,14 @@ def _fold(expression):
     return func.replace(func.replace(func.lower(expression), "’", "'"), "é", "e")
 
 
-def search_saved(session: Session, query: SearchQuery, set_id: str | None) -> list[dict]:
-    """Search saved cards when the provider cannot; newest sets first."""
+def search_saved(session: Session, query: SearchQuery,
+                 set_id: str | None) -> tuple[list[dict], bool]:
+    """Search saved cards when the provider cannot; newest sets first.
+
+    Cards whose name matches come first, then those of sets whose name matches, as
+    with the provider. The second value says that more sets matched than are used.
+    """
     statement = select(Card, CardSet.display_order).outerjoin(CardSet, CardSet.id == Card.set_id)
-    if query.text:
-        needle = query.text.lower().replace("é", "e")
-        statement = statement.where(_fold(Card.name).contains(needle, autoescape=True))
     if set_id:
         statement = statement.where(Card.set_id == set_id)
     if query.rarity:
@@ -227,13 +230,35 @@ def search_saved(session: Session, query: SearchQuery, set_id: str | None) -> li
         statement = statement.where(Card.card_type == query.card_type)
     if query.pokemon_type:
         statement = statement.where(Card.pokemon_types.contains(f"|{query.pokemon_type}|"))
+    named = statement
+    if query.text:
+        needle = query.text.lower().replace("é", "e")
+        named = statement.where(_fold(Card.name).contains(needle, autoescape=True))
+
+    def number(row: tuple) -> tuple:
+        return len(row[1]["number"]), row[1]["number"], row[1]["id"]
+
     with session.begin():
-        rows = [(order, card_item(card)) for card, order in session.execute(statement)]
-    rows.sort(key=lambda row: (
-        row[0] is None, -(row[0] or 0),
-        len(row[1]["number"]), row[1]["number"], row[1]["id"],
-    ))
-    return [item for _, item in rows]
+        rows = [(order, card_item(card)) for card, order in session.execute(named)]
+        rows.sort(key=lambda row: (row[0] is None, -(row[0] or 0), *number(row)))
+        items = [item for _, item in rows]
+        sets, more = [], False
+        if query.text:
+            known = select(CardSet.id, CardSet.name, CardSet.display_order, CardSet.series)
+            if set_id:
+                known = known.where(CardSet.id == set_id)
+            # Only sets with a saved card count towards the limit.
+            known = known.where(CardSet.id.in_(statement.with_only_columns(Card.set_id)))
+            sets, more = match_sets(query.text, [
+                (key, name, order or 0, series)
+                for key, name, order, series in session.execute(known)])
+        if sets:
+            found = [(sets.index(card.set_id), card_item(card)) for card, _ in session.execute(
+                statement.where(Card.set_id.in_(sets)))]
+            seen = {item["id"] for item in items}
+            items += [item for _, item in sorted(found, key=lambda row: (row[0], *number(row)))
+                      if item["id"] not in seen]
+    return items, more
 
 
 def card_item(card: Card) -> dict:

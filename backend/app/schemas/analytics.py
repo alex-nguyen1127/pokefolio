@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel
 
-from app.schemas.portfolio import CardFields, PortfolioTotals
+from app.schemas.portfolio import ItemFields, PortfolioTotals
 
 
 class PerformancePoint(BaseModel):
@@ -34,6 +34,7 @@ class AllocationGroup(BaseModel):
     name: str
     set_name: str | None  # Card groups only.
     card_number: str | None  # Card groups only.
+    kind: str | None = None  # "card" or "sealed", in the split by item only.
     value: Decimal
     percentage: Decimal
 
@@ -44,7 +45,7 @@ class Allocation(BaseModel):
     rarity: list[AllocationGroup]
 
 
-class RankedHolding(CardFields):
+class RankedHolding(ItemFields):
     printing: str | None
     quantity: int
     cost: Decimal
@@ -58,7 +59,7 @@ class Ranking(BaseModel):
     by_amount: list[RankedHolding]
 
 
-class Sale(CardFields):
+class Sale(ItemFields):
     printing: str | None
     quantity_sold: int
     quantity_owned: int
@@ -67,8 +68,11 @@ class Sale(CardFields):
 
 class BreakdownResponse(BaseModel):
     owned_count: int
+    has_history: bool  # Any transaction of this kind, even with nothing owned now.
     totals: AnalyticsTotals
     allocation: Allocation
+    by_kind: list[AllocationGroup]  # Cards versus sealed.
+    opened_cost: Decimal  # Spent on openings; part of realized profit, not of sales.
     best: Ranking
     worst: Ranking
     sales: list[Sale]

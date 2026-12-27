@@ -5,6 +5,7 @@ from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
+from typing import NamedTuple
 import unicodedata
 
 from sqlalchemy import select
@@ -14,6 +15,7 @@ from app.cards import storage
 from app.cards.flight import SingleFlight
 from app.cards.provider import CardProvider
 from app.cards.registry import display_name
+from app.cards.set_names import match_sets
 from app.cards.types import (
     CARD_TYPES, POKEMON_TYPES, CardSummary, Deadline, ProviderError, ProviderNotFound,
     ProviderResponseError, ProviderSet, ProviderUnavailable, SearchQuery, SetCatalog,
@@ -22,13 +24,28 @@ from app.cards.types import (
 from app.models import (
     Card, CardExternalId, CardPriceRecord, CardSet, CardSetExternalId,
 )
+from app.services.card_prices import list_prices
 
 REQUEST_SECONDS = 10
 SEARCH_TTL = timedelta(hours=24)
 CATALOG_TTL = timedelta(days=7)
 CARD_TTL = timedelta(hours=24)
 SERIES_RETRY_AFTER = timedelta(minutes=5)
+SLOW_SET_RETRY_AFTER = timedelta(minutes=5)
+TIME_SPENT = 0.01  # Seconds; with no more than this left, a request is out of time.
 MAX_MATCHES = 50_000
+
+
+class Matches(NamedTuple):
+    """What one card search found, before paging."""
+
+    cards: list[dict]  # The provider's summaries, or saved cards when ``saved``.
+    saved: bool
+    total: int | None  # None when it cannot be known without fetching every page.
+    complete: bool  # False when later pages remain to be fetched.
+    stale: bool
+    incomplete: bool
+    more_sets: bool
 
 
 class CardNotFoundError(Exception):
@@ -107,6 +124,21 @@ class CardService:
 
     def search(self, *, text: str | None, set_id: str | None, rarity: str | None,
                card_type: str | None, pokemon_type: str | None, page: int) -> dict:
+        matches = self.matches(
+            text=text, set_id=set_id, rarity=rarity, card_type=card_type,
+            pokemon_type=pokemon_type, needed=page * self.page_size + 1)
+        start = (page - 1) * self.page_size
+        return {
+            "cards": self.shown(matches.cards[start:start + self.page_size], matches.saved),
+            "page": page, "page_size": self.page_size, "total": matches.total,
+            "has_more": len(matches.cards) > page * self.page_size or not matches.complete,
+            "stale": matches.stale, "incomplete": matches.incomplete,
+            "data_source": display_name(self.key),
+        } | ({"more_sets": True} if matches.more_sets else {})
+
+    def matches(self, *, text: str | None, set_id: str | None, rarity: str | None,
+                card_type: str | None, pokemon_type: str | None, needed: int) -> Matches:
+        """The matching cards in their order, at least ``needed`` of them where possible."""
         external_set = None
         if set_id:
             with self.session.begin():
@@ -116,40 +148,168 @@ class CardService:
                     CardSetExternalId.provider == self.key, CardSetExternalId.set_id == set_id))
         query = SearchQuery(text, external_set, rarity, card_type, pokemon_type)
         if set_id and external_set is None:
-            return self._saved_page(query, set_id, page)
+            return self._saved_matches(query, set_id)
 
-        identity = json.dumps([(text or "").casefold(), external_set, rarity, card_type, pokemon_type])
-        key = "search:" + sha256(identity.encode()).hexdigest()
-        needed = page * self.page_size + 1
-        stale = incomplete = False
-        entry = self._read(key)
-        if entry and entry[1] and self._covers(entry[0], needed):
-            matches = entry[0]
-        else:
-            try:
-                matches = self.flights.run(
-                    (self.key, key), lambda: self._load_matches(key, query, needed),
-                    self.deadline.remaining())
-            except ProviderError:
-                entry = self._read(key)
-                if entry is None:
-                    return self._saved_page(query, set_id, page)
-                matches, fresh = entry
-                stale = not fresh
-                incomplete = not self._covers(matches, needed)
-
-        start = (page - 1) * self.page_size
-        cards = [CardSummary(**item) for item in matches["cards"][start:start + self.page_size]]
+        named = self._matches(query, needed)
+        if named is None:
+            return self._saved_matches(query, set_id)
+        matches, stale, incomplete = named
+        found = matches["cards"]
         complete = matches["next_cursor"] is None
         total = matches["total"]
         if total is None and complete:
-            total = len(matches["cards"])
-        return {
-            "cards": self._save_page(cards), "page": page, "page_size": self.page_size,
-            "total": total,
-            "has_more": len(matches["cards"]) > page * self.page_size or not complete,
-            "stale": stale, "incomplete": incomplete, "data_source": display_name(self.key),
-        }
+            total = len(found)
+
+        # After the cards named so come the cards of the sets named so.
+        sets, more_sets = self._matching_sets(text, external_set)
+        if sets:
+            found, complete_sets, total_sets, stale_sets, failed = self._add_sets(
+                matches, sets, query, needed)
+            total = total_sets
+            stale = stale or stale_sets
+            incomplete = incomplete or failed > 0
+            complete = complete and complete_sets
+            if failed == len(sets) and not found:
+                try:
+                    return self._saved_matches(query, set_id)
+                except CardsUnavailableError:
+                    pass
+        return Matches(found, False, total, complete, stale, incomplete, more_sets)
+
+    def shown(self, cards: list[dict], saved: bool) -> list[dict]:
+        """One page of ``matches`` as answered: saved, with app IDs and list prices."""
+        if not saved:
+            cards = self._save_page([CardSummary(**item) for item in cards])
+        with self.session.begin():
+            prices = list_prices(self.session, [
+                (card["set_name"], card["number"], card["name"]) for card in cards])
+        return [card if price is None else
+                card | {"price": price[0]} | ({"price_from": True} if price[1] else {})
+                for card, price in zip(cards, prices)]
+
+    @staticmethod
+    def _search_key(query: SearchQuery) -> str:
+        identity = json.dumps([(query.text or "").casefold(), query.set_external_id,
+                               query.rarity, query.card_type, query.pokemon_type])
+        return "search:" + sha256(identity.encode()).hexdigest()
+
+    def _matches(self, query: SearchQuery, needed: int) -> tuple[dict, bool, bool] | None:
+        """(matches, stale, incomplete) from the cache or the provider, else None."""
+        key = self._search_key(query)
+        entry = self._read(key)
+        if entry and entry[1] and self._covers(entry[0], needed):
+            return entry[0], False, False
+        try:
+            return self.flights.run(
+                (self.key, key), lambda: self._load_matches(key, query, needed),
+                self.deadline.remaining()), False, False
+        except ProviderError:
+            entry = self._read(key)
+            if entry is None:
+                return None
+            matches, fresh = entry
+            return matches, not fresh, not self._covers(matches, needed)
+
+    def _matching_sets(self, text: str | None, chosen: str | None) -> tuple[list[str], bool]:
+        """Matched in the saved catalogue only; a set search never asks for the set list."""
+        entry = self._read("sets") if text else None
+        if entry is None:
+            return [], False
+        with self.session.begin():
+            series = dict(self.session.execute(
+                select(CardSetExternalId.external_id, CardSet.series)
+                .join(CardSet, CardSet.id == CardSetExternalId.set_id)
+                .where(CardSetExternalId.provider == self.key)
+            ).all())
+        return match_sets(text, [
+            (item["external_id"], item["name"], item["order"], series.get(item["external_id"]))
+            for item in entry[0] if chosen is None or item["external_id"] == chosen])
+
+    def _add_sets(self, named: dict, sets: list[str], query: SearchQuery,
+                  needed: int) -> tuple[list[dict], bool, int | None, bool, int]:
+        """Append each set's cards to the name matches, each card once.
+
+        A set is searched exactly as by the set filter, so both share one saved answer.
+        Returns (cards, complete, total, stale, number of sets that failed). The total
+        is None when it cannot be known without fetching every page.
+        """
+        cards = list(named["cards"])
+        if named["next_cursor"] is not None:
+            # The page is still within the name matches: no set is asked yet.
+            return cards, False, None, False, 0
+        parts = self._set_parts(cards, sets, query, needed)
+        seen = {card["external_id"] for card in cards}
+        total: int | None = len(cards)
+        complete, stale, failed = True, False, 0
+        for external_id in sets:
+            part = parts[external_id]
+            if part is None:
+                failed += 1
+                continue
+            matches, part_stale, part_incomplete = part
+            stale = stale or part_stale
+            failed += part_incomplete
+            fresh = [card for card in matches["cards"] if card["external_id"] not in seen]
+            seen.update(card["external_id"] for card in fresh)
+            # Nothing may follow a set whose later cards are still to come.
+            if complete:
+                cards.extend(fresh)
+            whole = matches["next_cursor"] is None
+            if total is not None:
+                if whole:
+                    total += len(fresh)
+                elif matches["total"] is not None and not named["cards"]:
+                    total += matches["total"]
+                else:
+                    total = None
+            if not whole and not part_incomplete:
+                complete = False
+        return cards, complete, total, stale, failed
+
+    def _set_parts(self, named: list[dict], sets: list[str], query: SearchQuery,
+                   needed: int) -> dict[str, tuple[dict, bool, bool] | None]:
+        """Ask for each set; one that lately ran out of time is asked after the others.
+
+        Only the order of asking changes. A set saved already costs no time wherever
+        it comes.
+        """
+        searches = {external_id: SearchQuery(
+            None, external_id, query.rarity, query.card_type, query.pokemon_type)
+            for external_id in sets}
+        markers = {external_id: "missing:" + self._search_key(search)
+                   for external_id, search in searches.items()}
+        slow = set()
+        for external_id, marker in markers.items():
+            entry = self._read(marker)
+            if entry and entry[1]:
+                slow.add(external_id)
+        parts = {}
+
+        def wanted(external_id: str) -> int:
+            # Only what the sets ranked before this one have not already covered.
+            seen = {card["external_id"] for card in named}
+            missing = needed
+            for earlier in sets[:sets.index(external_id)]:
+                if parts.get(earlier) is None:
+                    continue
+                matches, _, incomplete = parts[earlier]
+                fresh = {card["external_id"] for card in matches["cards"]} - seen
+                seen |= fresh
+                missing -= len(fresh)
+                if matches["next_cursor"] is not None and not incomplete:
+                    return 1
+            return max(1, missing)
+
+        for external_id in sorted(sets, key=slow.__contains__):
+            # With no time left the set is not asked, so it cannot run out of it.
+            had_time = self.deadline.remaining() > TIME_SPENT
+            part = parts[external_id] = self._matches(searches[external_id], wanted(external_id))
+            loaded = part is not None and not part[1] and not part[2]
+            if loaded and external_id in slow:
+                self._write(markers[external_id], True, timedelta(0))
+            elif not loaded and had_time and self.deadline.remaining() <= TIME_SPENT:
+                self._write(markers[external_id], True, SLOW_SET_RETRY_AFTER)
+        return parts
 
     @staticmethod
     def _covers(matches: dict, needed: int) -> bool:
@@ -204,17 +364,11 @@ class CardService:
                 items.append(storage.card_item(self.session.get(Card, card_id)))
         return items
 
-    def _saved_page(self, query: SearchQuery, set_id: str | None, page: int) -> dict:
-        matches = storage.search_saved(self.session, query, set_id)
+    def _saved_matches(self, query: SearchQuery, set_id: str | None) -> Matches:
+        matches, more_sets = storage.search_saved(self.session, query, set_id)
         if not matches:
             raise CardsUnavailableError
-        start = (page - 1) * self.page_size
-        return {
-            "cards": matches[start:start + self.page_size], "page": page,
-            "page_size": self.page_size, "total": len(matches),
-            "has_more": len(matches) > page * self.page_size,
-            "stale": False, "incomplete": True, "data_source": display_name(self.key),
-        }
+        return Matches(matches, True, len(matches), True, False, True, more_sets)
 
     # Filter choices
 

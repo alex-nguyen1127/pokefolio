@@ -111,6 +111,22 @@ exist in a run; longer histories are covered by the backend and Node tests.
 | portfolio-21 | Mouse and keyboard tooltips close for a session check and stay closed | Recheck held by the spec, then the real backend |
 | portfolio-22 | Hidden tab, pagehide, Back, outage and revocation paint no tooltip or self-visible element | Events dispatched by the spec; guarded SQL fixture |
 | portfolio-23 | Dashboard, cards, history and analytics send no page or session request while left alone | Three quiet seconds each; `reload.spec.ts` |
+| portfolio-24 | All, Cards and Sealed search keep their view through reload, Back and sign-in; the one list in All, filters, first download and a failing source | Synthetic sealed data; failures stubbed by the spec |
+| portfolio-25 | Buy, open and add pulls; dashboard, analytics and history agree; an opening with pulls cannot be deleted | Real backend; `sealed.spec.ts` |
+| portfolio-26 | Sealed pages need a session, return after login, work at 360 px and by keyboard, and show not-found states | Real backend; guarded SQL fixture |
+| portfolio-27 | A pull whose answer is lost is not sent again, and Back shows what was saved | Answer dropped by the spec after the backend saved |
+| portfolio-28 | A lost session on sealed pages returns to the same place after login | Tester scenario; `sealed-session.spec.ts` |
+| portfolio-29 | Every pull match is reachable by page and set; openings are told apart; analytics shows openings with nothing owned; unknown printings are not saved silently | Printing failure stubbed by the spec |
+| portfolio-30 | The one list appears when both sources answer and survives one failing; a lost session returns to the whole card search | Sealed search delayed and failed by the spec |
+| portfolio-31 | Long unbroken names fit 360 px on every new and changed page | Real answers with names lengthened by the spec |
+| portfolio-32 | All alternates cards and products, pages both, and a product leads back to the same page, also after sign-in and a trade | Real cards; sealed answers made by the spec |
+| portfolio-33 | Back to All keeps the scroll position at 360 px, as Cards does | Sealed answers made and delayed by the spec |
+| portfolio-34 | A retry keeps the other list; a page past one end offers page 1 and retry; a sealed 401 returns to the whole search | Sealed search delayed, failed and really refused |
+| portfolio-35 | Back to Sealed keeps the scroll position at 360 and 1280 px, as Cards does | Sealed answers made and delayed by the spec |
+| portfolio-36 | A set's name finds its cards beside its sealed products, in All, Cards and the pull search; the Sealed failure wording | Real backend; `sealed.spec.ts` |
+| portfolio-37 | A sort orders cards and products together through pages, reload, Back, sign-in and both product and card pages | Real backend; `search-sort.spec.ts` |
+| portfolio-38 | Cards and Sealed sort their own lists; card filters hide sealed products; 360 and 1280 px | Real backend; `search-sort.spec.ts` |
+| portfolio-39 | Back to a sorted list keeps the scroll position; session recheck asks nothing; retry; a 401 returns to the sorted list | Search delayed, failed and really refused |
 
 A test leaving a page right after Back must first wait for that page's requests.
 Clicking a link while Next's router is still restoring the Back can make it ignore

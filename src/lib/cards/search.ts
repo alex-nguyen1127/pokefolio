@@ -1,6 +1,18 @@
+/** The choices of "Sort by" besides Best match, which is the default and never named. */
+export const SORTS = {
+  price_desc: "Price: high to low", price_asc: "Price: low to high",
+  name: "Name: A to Z", number: "Card number",
+} as const;
+export type Sort = keyof typeof SORTS;
+export const isSort = (value: unknown): value is Sort => typeof value === "string" && Object.hasOwn(SORTS, value);
+
 /** Card search state as it appears in page addresses and API queries. */
 export type CardSearchState = {
   q: string; set: string; rarity: string; category: string; type: string; page: number;
+  /** "card" shows cards only. Left out for the page showing cards and sealed products. */
+  kind?: "card";
+  /** Left out for Best match. Part of the address, never of the unsorted API's query. */
+  sort?: Sort;
 };
 
 export const CARDS_PATH = "/dashboard/cards";
@@ -32,11 +44,14 @@ export function parseSearch(source: SearchParamsSource): CardSearchState {
     return Array.isArray(value) ? value[0] : value;
   };
   const page = read("page");
+  const sort = read("sort");
   const number = typeof page === "string" && /^\d{1,6}$/.test(page) ? Number(page) : 1;
   return {
     q: clean(read("q"), "q"), set: clean(read("set"), "set"), rarity: clean(read("rarity"), "rarity"),
     category: clean(read("category"), "category"), type: clean(read("type"), "type"),
     page: Math.min(MAX_PAGE, Math.max(1, number)),
+    ...(read("kind") === "card" ? { kind: "card" as const } : {}),
+    ...(isSort(sort) ? { sort } : {}),
   };
 }
 
@@ -51,7 +66,9 @@ export function searchQuery(state: CardSearchState): string {
 }
 
 function withQuery(path: string, state: CardSearchState): string {
-  const query = searchQuery(state);
+  // The view and the sort are part of the address, never of the card API's query.
+  const query = [state.kind ? "kind=card" : "", searchQuery(state), state.sort ? `sort=${state.sort}` : ""]
+    .filter(Boolean).join("&");
   return query ? `${path}?${query}` : path;
 }
 

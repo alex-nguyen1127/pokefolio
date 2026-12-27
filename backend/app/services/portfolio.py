@@ -1,4 +1,4 @@
-"""Calculate current holdings from a user's card transactions."""
+"""Calculate current holdings from a user's card and sealed product transactions."""
 
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -12,7 +12,9 @@ from sqlalchemy.orm import Session
 
 from app.cards.service import CARD_TTL, CardService, normalize_text
 from app.cards.storage import utc
-from app.models import Card, CardExternalId, CardPriceRecord, Transaction
+from app.models import (
+    Card, CardExternalId, CardPriceRecord, SealedPriceRecord, SealedProduct, Transaction,
+)
 
 PAGE_SIZE = 24
 REFRESH_LIMIT = 20
@@ -36,7 +38,7 @@ def net_quantity_column():
     return func.sum(
         case(
             (Transaction.type == "BUY", Transaction.quantity),
-            (Transaction.type == "SELL", -Transaction.quantity),
+            (Transaction.type.in_(("SELL", "OPEN")), -Transaction.quantity),
             else_=0,
         )
     )
@@ -47,7 +49,7 @@ def get_user_holdings(session: Session, user_id: UUID) -> list[Holding]:
     net_quantity = net_quantity_column()
     statement = (
         select(Transaction.card_id, net_quantity.label("quantity_owned"))
-        .where(Transaction.user_id == user_id)
+        .where(Transaction.user_id == user_id, Transaction.card_id.is_not(None))
         .group_by(Transaction.card_id)
         .having(net_quantity > 0)
         .order_by(Transaction.card_id)
@@ -67,7 +69,7 @@ def replay_order(item: Transaction) -> tuple:
 
 
 def never_negative(transactions: Iterable[Transaction]) -> bool:
-    """Whether one card and printing never has more copies sold than owned."""
+    """Whether one holding never has more copies sold or opened than owned."""
     quantity = 0
     for item in sorted(transactions, key=replay_order):
         quantity += item.quantity if item.type == "BUY" else -item.quantity
@@ -83,21 +85,26 @@ class Position:
     quantity: int
     cost: Decimal
     realized: Decimal
+    opened: Decimal = ZERO  # Cost removed by openings, already taken off ``realized``.
 
 
 def apply_transaction(held: Position, item: Transaction) -> Position:
     """The position after one more transaction, taken in replay order."""
     with localcontext(PRECISION):
-        quantity, cost, realized = held.quantity, held.cost, held.realized
+        quantity, cost, realized, opened = held.quantity, held.cost, held.realized, held.opened
         if item.type == "BUY":
             quantity += item.quantity
             cost += item.quantity * item.price_per_unit
         else:
             removed = cost * item.quantity / quantity
-            realized += item.quantity * item.price_per_unit - removed
+            if item.type == "OPEN":  # Spent, not sold: there are no proceeds.
+                opened += removed
+                realized -= removed
+            else:
+                realized += item.quantity * item.price_per_unit - removed
             quantity -= item.quantity
             cost = cost - removed if quantity else ZERO
-        return Position(quantity, cost, realized)
+        return Position(quantity, cost, realized, opened)
 
 
 def position(transactions: Iterable[Transaction]) -> Position:
@@ -149,67 +156,130 @@ def history_item(item: Transaction, card: Card) -> dict:
     }
 
 
+def item_fields(thing: Card | SealedProduct) -> dict:
+    """What identifies a card or a sealed product in a combined list.
+
+    A sealed product uses the card name fields, so lists sort and search alike,
+    but never a card ID.
+    """
+    if isinstance(thing, SealedProduct):
+        return {
+            "kind": "sealed", "card_id": None, "sealed_product_id": thing.id,
+            "product_type": thing.type, "card_name": thing.name, "card_number": "",
+            "set_id": thing.set_id, "set_name": thing.set_name, "image_url": thing.image_url,
+        }
+    return card_fields(thing) | {"kind": "card", "sealed_product_id": None, "product_type": None}
+
+
+def ledger_item(item: Transaction, thing: Card | SealedProduct) -> dict:
+    """A transaction in a combined list."""
+    fields = item_fields(thing)
+    del fields["set_id"]
+    return {name: getattr(item, name) for name in (
+        "id", "user_id", "type", "quantity", "price_per_unit", "transacted_at", "created_at",
+        "printing", "traded_on", "opened_from")} | fields
+
+
 HISTORY_ORDER = (
     Transaction.traded_on.desc(), Transaction.created_at.desc(), Transaction.id.desc(),
 )
 
 
+def holding_key(item: Transaction, thing: Card | SealedProduct) -> tuple[str, str, str | None]:
+    """One holding: a card in one printing, or one sealed product."""
+    if isinstance(thing, SealedProduct):
+        return "sealed", thing.id, None
+    return "card", thing.id, item.printing
+
+
 def load_positions(
-    session: Session, user_id: UUID, card_id: str | None = None,
-) -> tuple[list, dict[tuple[str, str], CardPriceRecord]]:
-    """(transaction, card) rows and the price used per card and printing. Two queries."""
-    owned = [Transaction.user_id == user_id]
-    if card_id is not None:
-        owned.append(Transaction.card_id == card_id)
-    rows = session.execute(
-        select(Transaction, Card).join(Card, Card.id == Transaction.card_id)
-        .where(*owned).order_by(*HISTORY_ORDER)
-    ).all()
-    prices: dict[tuple[str, str], CardPriceRecord] = {}
-    for price in session.scalars(
-        select(CardPriceRecord)
-        .where(CardPriceRecord.card_id.in_(select(Transaction.card_id).where(*owned)),
-               CardPriceRecord.currency == CURRENCY,
-               CardPriceRecord.market.is_not(None))
-        .order_by(CardPriceRecord.source)
-    ):
-        prices.setdefault((price.card_id, price.printing), price)
+    session: Session, user_id: UUID, card_id: str | None = None, *,
+    kind: str = "all", product_id: str | None = None,
+) -> tuple[list, dict]:
+    """(transaction, card or product) rows and the price used per holding.
+
+    ``kind`` is "card", "sealed" or "all". Two queries per kind.
+    """
+    rows: list = []
+    prices: dict = {}
+    if kind in ("card", "all"):
+        owned = [Transaction.user_id == user_id]
+        if card_id is not None:
+            owned.append(Transaction.card_id == card_id)
+        rows += session.execute(
+            select(Transaction, Card).join(Card, Card.id == Transaction.card_id)
+            .where(*owned).order_by(*HISTORY_ORDER)
+        ).all()
+        for price in session.scalars(
+            select(CardPriceRecord)
+            .where(CardPriceRecord.card_id.in_(select(Transaction.card_id).where(*owned)),
+                   CardPriceRecord.currency == CURRENCY,
+                   CardPriceRecord.market.is_not(None))
+            .order_by(CardPriceRecord.source)
+        ):
+            prices.setdefault(("card", price.card_id, price.printing), price)
+    if kind in ("sealed", "all"):
+        owned = [Transaction.user_id == user_id]
+        if product_id is not None:
+            owned.append(Transaction.sealed_product_id == product_id)
+        rows += session.execute(
+            select(Transaction, SealedProduct)
+            .join(SealedProduct, SealedProduct.id == Transaction.sealed_product_id)
+            .where(*owned).order_by(*HISTORY_ORDER)
+        ).all()
+        for price in session.scalars(
+            select(SealedPriceRecord)
+            .where(SealedPriceRecord.sealed_product_id.in_(
+                       select(Transaction.sealed_product_id).where(*owned)),
+                   SealedPriceRecord.currency == CURRENCY,
+                   SealedPriceRecord.market.is_not(None))
+            .order_by(SealedPriceRecord.source)
+        ):
+            prices.setdefault(("sealed", price.sealed_product_id, None), price)
     return rows, prices
 
 
-def build_positions(rows: list, prices: dict[tuple[str, str], CardPriceRecord]) -> list[dict]:
-    """Every card and printing the user has traded, unrounded."""
-    groups: dict[tuple[str, str | None], list] = {}
-    for item, card in rows:
-        groups.setdefault((item.card_id, item.printing), []).append((item, card))
+def build_positions(rows: list, prices: dict) -> list[dict]:
+    """Every holding the user has traded, unrounded."""
+    groups: dict[tuple, list] = {}
+    for item, thing in rows:
+        groups.setdefault(holding_key(item, thing), []).append((item, thing))
 
     result = []
     with localcontext(PRECISION):
-        for (held_card, printing), pairs in groups.items():
-            card = pairs[0][1]
+        for key, pairs in groups.items():
+            kind, _, printing = key
+            thing = pairs[0][1]
             numbers = position(item for item, _ in pairs)
-            price = prices.get((held_card, printing))
+            price = prices.get(key)
             value, unrealized = valuation(numbers, price.market if price else None)
-            result.append(card_fields(card) | {
+            if kind == "card":
+                checked, describe = thing.checked_at, history_item
+            else:
+                checked, describe = price.saved_at if price else thing.last_seen_at, ledger_item
+            result.append(item_fields(thing) | {
                 "printing": printing, "quantity": numbers.quantity,
                 "average_cost": numbers.cost / numbers.quantity if numbers.quantity else None,
                 "cost": numbers.cost, "realized_profit": numbers.realized,
+                "opened_cost": numbers.opened,
+                "sales_profit": numbers.realized + numbers.opened,
                 "market_price": price.market if price else None,
                 "value": value, "unrealized_profit": unrealized,
                 "price_updated_at": utc(price.updated_at) if price else None,
-                "last_checked_at": utc(card.checked_at),
+                "last_checked_at": utc(checked),
                 "last_traded_on": max(item.traded_on for item, _ in pairs),
-                "transactions": [history_item(item, card) for item, card in pairs],
+                "transactions": [describe(item, thing) for item, thing in pairs],
             })
     return result
 
 
-def _positions(session: Session, user_id: UUID, card_id: str | None = None) -> list[dict]:
-    return build_positions(*load_positions(session, user_id, card_id))
+def _positions(session: Session, user_id: UUID, card_id: str | None = None,
+               kind: str = "all") -> list[dict]:
+    return build_positions(*load_positions(session, user_id, card_id, kind=kind))
 
 
-MONEY_FIELDS = ("average_cost", "cost", "realized_profit", "market_price", "value",
-                "unrealized_profit")
+MONEY_FIELDS = ("average_cost", "cost", "realized_profit", "opened_cost", "sales_profit",
+                "market_price", "value", "unrealized_profit")
 
 
 def rounded(held: dict) -> dict:
@@ -218,6 +288,12 @@ def rounded(held: dict) -> dict:
         # From the rounded amounts, so that value - cost matches on the page.
         result["unrealized_profit"] = result["value"] - result["cost"]
     return result
+
+
+def identity(item: dict) -> tuple:
+    """A stable order for holdings that otherwise tie."""
+    return (item["card_name"].casefold(), item["card_id"] or item["sealed_product_id"],
+            item["printing"] or "", item["kind"])
 
 
 def set_key(held: dict) -> str:
@@ -261,10 +337,10 @@ def portfolio_totals(everything: list[dict]) -> dict:
 
 def get_portfolio(
     session: Session, user_id: UUID, *, q: str | None, set_id: str | None,
-    sort: str, order: str, page: int,
+    sort: str, order: str, page: int, kind: str = "all",
 ) -> dict:
     # Totals add up these rounded amounts, so they match the holdings shown.
-    everything = [rounded(item) for item in _positions(session, user_id)]
+    everything = [rounded(item) for item in _positions(session, user_id, kind=kind)]
     held = [item for item in everything if item["quantity"]]
     totals = portfolio_totals(everything)
 
@@ -276,8 +352,7 @@ def get_portfolio(
                 for field in ("card_name", "set_name", "card_number"))
     ]
     # Sorting is stable, so this decides ties in either direction.
-    matches.sort(key=lambda item: (
-        item["card_name"].casefold(), item["card_id"], item["printing"] or ""))
+    matches.sort(key=identity)
     key = SORTS[sort]
     known = [item for item in matches if key(item) is not None]
     known.sort(key=key, reverse=order == "desc")
@@ -304,7 +379,7 @@ def known_printings(session: Session, user_id: UUID, card_id: str) -> set[str]:
 
 
 def get_card_holding(session: Session, user_id: UUID, card_id: str) -> dict:
-    positions = _positions(session, user_id, card_id)
+    positions = _positions(session, user_id, card_id, kind="card")
     if not positions:
         raise CardNotHeldError
     positions.sort(key=lambda item: (item["printing"] is None, item["printing"] or ""))

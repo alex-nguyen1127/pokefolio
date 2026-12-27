@@ -19,7 +19,7 @@ async function hasNoTransactions(userId: string): Promise<boolean> {
     const token = (await cookies()).get("pokefolio_session")?.value;
     // As in lib/auth/server.ts: only cookie characters are forwarded.
     if (!token || !/^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]+$/.test(token)) return false;
-    const response = await fetch(new URL(`/users/${encodeURIComponent(userId)}/transactions?limit=1`, backendOrigin()), {
+    const response = await fetch(new URL(`/users/${encodeURIComponent(userId)}/portfolio/history?limit=1`, backendOrigin()), {
       headers: { Accept: "application/json", Cookie: `pokefolio_session=${token}` },
       cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(5_000),
     });

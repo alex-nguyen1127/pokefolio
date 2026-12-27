@@ -17,11 +17,15 @@ from tests.proxy_backend import app as backend, engine
 from app.core.rate_limit import AuthRateLimiter
 from app.cards import registry
 from e2e_cards import SyntheticProvider
+from e2e_sealed import load_sealed
 
 # Card pages use synthetic data; proxy_backend already refuses provider traffic.
 registry.PROVIDERS["e2e"] = ("Synthetic Cards", lambda gateway: SyntheticProvider())
 os.environ["CARD_API_PROVIDER"] = "e2e"
 os.environ["CARD_API_PAGE_SIZE"] = "24"
+# Sealed pages read saved data only; the daily download stays off.
+os.environ["SEALED_API_PROVIDER"] = "e2e"
+load_sealed(engine)
 
 # Match PostgreSQL timestamptz serialization in SQLite test data at insertion,
 # before real registration refresh/serialization. No auth response is fabricated.

@@ -124,9 +124,10 @@ class ProviderSwapTests(CardApiTestCase):
 
 
 class ProviderBoundaryTests(unittest.TestCase):
-    ALLOWED = {"backend/app/cards/providers/tcgdex.py", "backend/app/cards/registry.py"}
+    ALLOWED = {"backend/app/cards/providers/tcgdex.py", "backend/app/cards/registry.py",
+               "backend/app/sealed/providers/tcgcsv.py", "backend/app/sealed/registry.py"}
     SPECIFIC = re.compile(
-        r"tcgdex|tcgplayer|cardmarket|tcgp\b|localId|illustrator|variants_detailed", re.IGNORECASE)
+        r"tcgdex|tcgcsv|tcgplayer|cardmarket|tcgp\b|localId|illustrator|variants_detailed", re.IGNORECASE)
 
     def sources(self):
         for folder, pattern in (("backend/app", "*.py"), ("backend/alembic", "*.py"),
