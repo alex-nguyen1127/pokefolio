@@ -1,3 +1,124 @@
+PASS: sealed product support, Change 1 (one combined search), after fix round 2. Details below.
+
+## Change 1: one combined search
+
+PASS. Final recheck after fix round 2, 2026-12-26 20:31-20:37 EST (Dec 27 UTC),
+uncommitted. [[sealed-product-support-spec]], [[sealed-product-support-build]].
+Probes and logs: `/tmp/pf-part2-test.8gZTjJ/c3/`.
+
+- Builder's full run (`/tmp/pf-c1r2.Lk8kfb/logs/`): every step exited 0, browser
+  68 of 68 on dev and production, and all checksums still match.
+- Back keeps the scroll position in Sealed, All and Cards at 360 and 1280 px.
+- Kept Sealed list: never shown for another search, filter or page, during a
+  session recheck (no request sent), after sign-out, or to a second user signing
+  in in the same tab. After All and back, or a trade and Back, the same search
+  shows its old prices until the new answer arrives (as All and Cards do). If
+  that request fails, the list is hidden.
+- Test edits are the approved date and image wait, plus new tests and the earlier
+  approved Change 1 rewrites. The wait ignores no error and hides no application
+  problem: images that never settle would time out.
+- portfolio-31 and 35: 10 of 10 each on dev and production, local time.
+- lint, tsc, test:sealed 26 of 26, sealed and sealed-session specs 12 of 12 on
+  dev and production. The one failed run was lint, on my temporary probe file;
+  it passed once the file was removed.
+
+Open, **Low**, already at `a6373cf`: when the Sealed search fails (answer 503 to
+`/api/sealed`), the message says "We couldn’t load your portfolio data".
+
+Not verified: a copy of the tests from just before round 2 (edits judged from the
+diff against `HEAD` and my last reading); real price updates (stubbed). Dev and
+production runs overlapped.
+
+## Change 1, earlier rechecks
+
+### After fix round 1
+
+FAIL, on the browser tests only: the application passes. Rechecked after fix
+round 1, 2026-12-26 19:26-19:40 local (00:26-00:40 UTC on Dec 27), uncommitted.
+[[sealed-product-support-spec]], [[sealed-product-support-build]]. Probes and
+logs: `/tmp/pf-part2-test.8gZTjJ/c2/`.
+
+Earlier defects: all three fixed. All keeps its scroll position (as Cards does,
+360 and 1280 px); a failed source past the other's end says so and offers page 1;
+Try again keeps the visible results. Kept results never showed for another
+search, during a session recheck, after sign-out or for another user.
+
+Evening dates, real users: pass. Using the pages only, in a zone behind UTC
+(live) and one ahead (browser clock simulated), every form defaulted to the local
+date, nothing was refused and history, holding, dashboard and analytics showed
+everything. By code only: after moving to a zone a day behind, a pull cannot be
+added to an opening until the local date reaches the opening's date.
+
+Test problems, both needing the user's approval to edit:
+1. **portfolio-27, 28, 29, 31 fail while the local date is behind UTC** (confirmed
+   without `TZ=UTC`; they pass with it). Their API setups omit `traded_on`, so the
+   server dates openings a day ahead. Fix: in `tests/e2e/sealed.spec.ts` line 46,
+   send `traded_on: <local date>` with `...data` (covers 27, 29, 31: calls at
+   265-266, 294-296, 547-550); in `tests/e2e/sealed-session.spec.ts` line 16, add
+   `traded_on`. Local date: `new Intl.DateTimeFormat("en-CA").format(new Date())`.
+2. **portfolio-31 is flaky: a test race.** In the three failures captured in full,
+   no assertion failed: the image handler at `tests/e2e/sealed.spec.ts:13` threw
+   "route.fulfill: Route is already handled!". The builder's logs are redacted and
+   do not show the cause. Ten copies: dev 2 of 10 failed; production
+   runs failed 3, 1, 1, 0 and 1 of 10. It also failed once in the required
+   production run. Likely fix (untried): `.catch(() => {})` on that fulfill.
+
+Remaining application defect, **Medium-low**, by the code already there at
+`a6373cf`: browser Back in the **Sealed** view loses the scroll position (3041 to
+363 px at 360, 1123 to 0 at 1280).
+
+Runs (`TZ=UTC`): lint, tsc, test:sealed, test:cards pass; cards, sealed and
+sealed-session browser specs 27 of 27 on dev, 26 of 27 on production
+(portfolio-31). Other suites: builder's run. No new permanent test.
+
+## Change 1, first test
+
+FAIL (two medium defects). Tested 2026-12-26, uncommitted on `a6373cf`, against
+"Change 1" in [[sealed-product-support-spec]] and [[sealed-product-support-build]].
+Probes, logs, screenshots: `/tmp/pf-part2-test.8gZTjJ/c1/`.
+
+| Point | Result |
+| --- | --- |
+| Changed after the full run | Only `tests/e2e/sealed.spec.ts` in content (`auth-fixtures.ts` newer time, same checksum) |
+| Alternating order, equal tiles, 360 and 1280 px | Pass |
+| Status for none, one, many, unknown total | Pass, except defect 2 |
+| Paging, unequal totals, past the end | Pass, except defect 2 |
+| Set filter, card-only filters, under 2 characters | Pass. Real matched set checked only with a made-up answer (e2e sealed data has no linked set) |
+| Waiting for both sources | No mixed or stale lists; see defect 3 |
+| Return to the same filters and page | Address passes (link, Back, trade, sign-in, hostile `from`); position fails, defect 1 |
+| Session protection | Pass: nothing visible or sent while rechecking; 401 from either source and sign-out elsewhere show nothing |
+| Cards, Sealed, card calls | Card calls pass; Sealed tiles now look different (large images, "Sealed" label) |
+| "Choose a printing" after Retry | Pass |
+| Existing tests | Only `sealedShown` changed; it still waits for the sealed answer whenever one is asked |
+
+Defects:
+
+1. **Medium.** Browser Back to All loses the scroll position: 5794 to 780 px at
+   360 px, 2360 to 261 at 1280. Cards restores it (3022 to 3270, 1259 to 1273).
+   The product answer is forgotten when the page is hidden
+   (`src/components/portfolio/use-portfolio-request.ts:39`), so the whole list is
+   removed until it returns (`src/components/sealed/catalog.tsx:80`). The in-page
+   "Back to search results" link goes to the top in both views.
+2. **Medium.** Cards failing on a later page gives "Page 3 of 1 · 5 sealed
+   products", an empty list and no "Go to page 1" (`catalog.tsx:87-88`).
+3. **Low.** "Try again" for either source (from code, also "Search again")
+   removes the other source's visible results until it answers, up to 15 s
+   (`catalog.tsx:80`).
+
+Waiting: with the card source unanswering, products appear after 15 s (the
+browser timeout; about 10 s if the backend's own deadline answers). A silent
+sealed source holds back cards for 15 s too.
+
+Rewritten tests: beyond the old layout (four-item preview, See all, fixed height,
+empty-preview text), portfolio-30 no longer drives a sealed 401 in the browser;
+`test_sealed.mjs` still does.
+
+Runs: lint, tsc, test:cards 34, test:sealed 22, cards + sealed + sealed-session
+browser specs 25 on `next dev` and 25 on a production build; no failures. The
+builder's kept failure (portfolio-30, unexpected 401) fits the fixed race: the
+session ended with card requests still open. Not verified: other suites (builder's
+run), real card or sealed sources, screen reader, real devices.
+
 PASS: sealed product support, part 2, after fix round 1 (two new low defects)
 
 Spec: [[sealed-product-support-spec]]. Build: [[sealed-product-support-build]].

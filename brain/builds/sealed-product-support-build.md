@@ -181,3 +181,67 @@ See [[sealed-product-support-test]] and [[sealed-product-support-spec]].
 7. Openings are numbered; closing the pull form focuses the button that opened it.
 8. The sealed preview is a short row of one fixed height (it scrolls sideways on
    narrow screens), with one box for loading, empty and failed.
+
+## Change 1: one combined search
+
+See "Change 1" in [[sealed-product-support-spec]].
+
+- All is one "Results" list. Cards and products alternate, page N asks both for
+  page N, and there is one status line and one pager. The separate sealed section
+  is gone. Cards and Sealed views work as before.
+- `card-search.tsx` takes an optional `Results` component and exports its tile,
+  warnings, error, section and pager. Alone it renders as before.
+- The combined results are in `src/components/sealed/catalog.tsx`.
+- Products are asked for after the card answer (not at the same time), so an ended
+  session is found out once. A card failure other than 401 does not stop it.
+- A product opened from All has `?from=all` and leads back to the same list.
+- The "Choose a printing" message now leaves on Retry.
+- `sealedShown` in `tests/e2e/cards.spec.ts` waits for the list, or for the prompt
+  when there is no search (nothing is listed or asked then).
+
+Run: `npm run test:sealed` and
+`npm run test:e2e -- --grep "portfolio-(2[4-9]|3[0-2])"`.
+
+Test counts: backend 320, sealed pages 22, browser 65 on `next dev` and on a
+production build.
+
+### Change 1, fix round 1
+
+Defects in [[sealed-product-support-test]], all in `src/components/sealed/catalog.tsx`.
+
+1. Back lost the scroll position: the list now shows the last answers for the same
+   search until the new one arrives (also in the Sealed view). The portfolio hook
+   and its rule are unchanged, and the session gate still hides the page.
+2. A failed source with a page past the other's end: no "of N" smaller than the
+   page, and "Go to page 1" beside Try again.
+3. Try again and Search again keep what is on screen.
+
+Added portfolio-33 and 34 and three page tests. The `sealedShown` comment was
+corrected.
+
+Known, not changed: after browser Back at 360 px both All and Cards land 248 px
+lower. The signed-in header is briefly shorter while the session is checked, and
+the browser adds the difference back.
+
+After fix round 1: backend 320, sealed pages 25, browser 67 on `next dev` and on a
+production build with `TZ=UTC`. In local time after 00:00 UTC, portfolio-27, 28,
+29 and 31 fail: their setup posts no `traded_on`, so the server dates it with the
+UTC day, a day ahead of the browser.
+
+### Change 1, fix round 2
+
+- Setup posts in `sealed.spec.ts` and `sealed-session.spec.ts` send the browser's
+  local date, so they no longer fail while local time is behind UTC.
+- portfolio-31 race, confirmed on the production build (8 of 40 copies failed):
+  the image handler threw "Route is already handled!" after the test had started
+  `unrouteAll`. The test now waits for its image requests first.
+- Back in the Sealed view lost the scroll position: a product's address has no
+  `kind`, so the hidden page read it as All and mounted the Sealed search afresh
+  on return. The catalogue now holds the Sealed view's last answer, shown only for
+  the same search. Added portfolio-35 and a page test.
+
+Run: `npm run test:e2e -- --grep "portfolio-(2[4-9]|3[0-5])"`.
+
+Test counts after fix round 2: backend 320, sealed pages 26, browser 68 on `next
+dev` and on a production build, run while local time was behind UTC; the sealed
+browser specs also pass with `TZ=UTC`.

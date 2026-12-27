@@ -2,112 +2,167 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useId, useRef, useState, type FormEvent, type MouseEvent } from "react";
-import { getSealedFilters, searchSealed, type SealedProduct } from "../../lib/api/sealed";
+import { Fragment, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import type { CardItem, CardSearchResult } from "../../lib/api/cards";
+import type { ApiError } from "../../lib/api/errors";
+import { getSealedFilters, searchSealed, type SealedProduct, type SealedSearchResult } from "../../lib/api/sealed";
 import { parseSearch, searchPath } from "../../lib/cards/search";
 import { money } from "../../lib/portfolio/format";
 import type { Kind } from "../../lib/portfolio/view";
 import {
-  parseSealedSearch, sealedProductPath, sealedQuery, sealedSearchPath, type SealedSearchState,
+  listProductPath, parseSealedSearch, sealedProductPath, sealedQuery, sealedSearchPath, type SealedSearchState,
 } from "../../lib/sealed/search";
 import { CardImage } from "../cards/card-image";
-import { CardSearch } from "../cards/card-search";
+import {
+  CardFailure, CardSearch, CardTile, CardWarning, RESULTS_GRID, ResultPages, ResultsSection, TILE, type ResultsProps,
+} from "../cards/card-search";
 import { useSignInRedirect } from "../cards/use-card-request";
-import { eyebrowClass, fieldClass, linkClass, primaryButton, secondaryButton, warningClass } from "../cards/styles";
-import { KindSwitch, LoadError, Pager } from "../portfolio/shared";
+import { errorClass, eyebrowClass, fieldClass, linkClass, primaryButton, secondaryButton, warningClass } from "../cards/styles";
+import { KindSwitch, LoadError, Pager, SealedBadge } from "../portfolio/shared";
 import { usePortfolioRequest } from "../portfolio/use-portfolio-request";
 
-const PREVIEW = 4;
 const STILL_DOWNLOADING = "The first download of sealed products isn’t finished, so some may be missing.";
 
 /** The answer keeps its query, so one search is never shown as another's. */
 const load = (query: string, options: { signal: AbortSignal }) =>
   searchSealed(query, options).then(data => ({ query, data }));
+/** An empty query asks for nothing. */
+const loadIfAsked = (query: string, options: { signal: AbortSignal }) =>
+  query ? load(query, options) : new Promise<never>(() => {});
 const loadFilters = (_: string, options: { signal: AbortSignal }) => getSealedFilters(options);
 const address = () => new URLSearchParams(window.location.search);
 
+/** A product tile, the same shape as a card's. */
+function ProductTile({ product, href }: { product: SealedProduct; href: string }) {
+  return (
+    <li className="min-w-0">
+      <Link href={href} prefetch={false} className={TILE}>
+        <CardImage url={product.image_url} alt="" />
+        <span className="mt-2.5 block wrap-anywhere text-sm font-semibold"><SealedBadge />{product.name}</span>
+        <span className="mt-0.5 block wrap-anywhere text-xs leading-5 text-slate-600">{product.type} · {product.set_name}</span>
+        <span className="mt-0.5 block text-sm">{product.market_price === null ? "Price unavailable" : money(product.market_price)}</span>
+      </Link>
+    </li>
+  );
+}
+
 function Tiles({ products, state }: { products: SealedProduct[]; state: SealedSearchState }) {
   return (
-    <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-5 lg:grid-cols-6">
-      {products.map(product => (
-        <li key={product.id} className="min-w-0">
-          <Link href={sealedProductPath(product.id, state)} prefetch={false}
-            className="block h-full min-h-60 rounded-xl border border-slate-200 bg-white p-2.5 hover:border-emerald-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700">
-            <div className="mx-auto w-16"><CardImage url={product.image_url} alt="" /></div>
-            <span className="mt-2 line-clamp-2 wrap-anywhere text-sm font-semibold">{product.name}</span>
-            <span className="mt-0.5 line-clamp-2 wrap-anywhere text-xs leading-5 text-slate-600">{product.type} · {product.set_name}</span>
-            <span className="mt-0.5 block text-sm">{product.market_price === null ? "Price unavailable" : money(product.market_price)}</span>
-          </Link>
-        </li>
-      ))}
+    <ul className={`mt-5 auto-rows-fr ${RESULTS_GRID}`}>
+      {products.map(product => <ProductTile key={product.id} product={product} href={sealedProductPath(product.id, state)} />)}
     </ul>
   );
 }
 
-/** The preview's row: small tiles side by side, so that it is short and always as tall. */
-function Row({ products, state }: { products: SealedProduct[]; state: SealedSearchState }) {
-  return (
-    <ul className="flex h-full gap-3 overflow-x-auto">
-      {products.map(product => (
-        <li key={product.id} className="w-64 min-w-0 shrink-0 lg:w-auto lg:shrink lg:basis-1/4">
-          <Link href={sealedProductPath(product.id, state)} prefetch={false}
-            className="flex h-full gap-3 overflow-hidden rounded-xl border border-slate-200 bg-white p-2.5 hover:border-emerald-700 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-emerald-700">
-            <span className="block w-14 shrink-0 overflow-hidden"><CardImage url={product.image_url} alt="" /></span>
-            <span className="min-w-0 wrap-anywhere">
-              <span className="line-clamp-2 text-sm font-semibold">{product.name}</span>
-              <span className="line-clamp-1 text-xs leading-5 text-slate-600">{product.type} · {product.set_name}</span>
-              <span className="block text-sm">{product.market_price === null ? "Price unavailable" : money(product.market_price)}</span>
-            </span>
-          </Link>
-        </li>
-      ))}
-    </ul>
-  );
+/** Cards and products in turn, each in its own order, until one runs out. */
+function inTurn(cards: CardItem[], products: SealedProduct[]) {
+  return Array.from({ length: Math.max(cards.length, products.length) }, (_, index) => [cards[index], products[index]] as const);
 }
+
+const counted = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
+
+/** What one search of All answered. */
+type Answers = {
+  query: string; cards?: CardSearchResult; cardError?: ApiError; sealed?: SealedSearchResult; sealedError?: ApiError;
+};
 
 /**
- * Up to four matches above the card results. It is as tall loading, found, empty or
- * failed, so the card results never move. ``returnTo`` is the whole card search.
+ * The results of All: one list of cards and sealed products. Page N is page N of
+ * both. It is shown when both have answered. Products are asked for after the
+ * cards, so that an ended session is found out once. While the same search is
+ * asked again (a retry, or a page shown again) its last answers stay, as these
+ * are catalogue results, not portfolio numbers. The session gate still hides
+ * them until the session is checked.
  */
-function Preview({ q, returnTo }: { q: string; returnTo: string }) {
-  const state = { q, set: "", type: "", page: 1 };
-  const request = usePortfolioRequest(sealedQuery(state), load);
-  useSignInRedirect(request.error, returnTo);
-  const heading = useRef<HTMLHeadingElement>(null);
-  const data = !request.error && request.data?.query === sealedQuery(state) ? request.data.data : undefined;
-  function all(event: MouseEvent) {
-    event.preventDefault();
-    window.history.pushState(null, "", sealedSearchPath(state));
+function CombinedResults({ state, path, query, cards, heading, turn, firstPage }: ResultsProps) {
+  // Rarity, card type and Pokémon type describe cards only.
+  const cardsOnly = Boolean(state.rarity || state.category || state.type);
+  const settled = query !== null && !cards.loading && cards.error?.status !== 401;
+  const [cleared, setCleared] = useState<string | null>(null);
+  const next = settled ? query : cleared === query ? cleared : null;
+  if (next !== cleared) setCleared(next);
+  const wanted = query === null || cardsOnly ? "" : sealedQuery({ q: state.q, set: state.set, type: "", page: state.page });
+  const sealed = usePortfolioRequest(next === null ? "" : wanted, loadIfAsked);
+  useSignInRedirect(sealed.error, path);
+
+  const found = !sealed.error && sealed.data?.query === wanted ? sealed.data.data : undefined;
+  const answered = query !== null && !cards.loading && (!wanted || (!sealed.loading && Boolean(found || sealed.error)));
+  const now: Answers | undefined = answered ? {
+    query, cards: cards.data, cardError: cards.error,
+    sealed: wanted ? found : undefined, sealedError: wanted ? sealed.error : undefined,
+  } : undefined;
+  const [kept, setKept] = useState<Answers>();
+  const fields = ["query", "cards", "cardError", "sealed", "sealedError"] as const;
+  if (now && fields.some(field => now[field] !== kept?.[field])) setKept(now);
+  const ended = [cards.error, sealed.error].some(error => error?.status === 401);
+  // Only ever the answers to the search in the address.
+  const shown = now ?? (!ended && kept?.query === query ? kept : undefined);
+  const data = shown?.cards;
+  const products = shown?.sealed;
+  const page = state.page;
+  const items = inTurn(data?.cards ?? [], products?.products ?? []);
+  const sealedTotal = products?.total ?? 0;
+  const sealedPages = products ? Math.ceil(sealedTotal / products.page_size) : 0;
+  const cardPages = !data ? 0 : data.total === null ? null : Math.ceil(data.total / data.page_size);
+  const longest = cardPages === null ? null : Math.max(1, cardPages, sealedPages);
+  // With one source failed the other may end before this page: never "page 3 of 1".
+  const pages = longest !== null && page <= longest ? longest : null;
+  const more = Boolean(data?.has_more) || page < sealedPages;
+  // Nothing on this page, whether it is past the end or a source failed.
+  const beyond = Boolean(shown) && items.length === 0 && page > 1;
+
+  let status = "";
+  if (query === null) status = "Enter at least 2 characters or choose a filter to search.";
+  else if (cards.loading) status = "Searching cards…";
+  else if (!answered) status = "Searching sealed products…";
+  else if (beyond) {
+    status = shown?.cardError ? (products ? `No sealed products on page ${page}.` : "") :
+      shown?.sealedError ? `No cards on page ${page}.` : `There are no results on page ${page}.`;
   }
-  const status = request.error ? "" : !data ? "Searching sealed products…" :
-    data.total === 0 ? (q ? "No sealed products match your search." : "No sealed products are saved yet.") :
-    `${data.total} ${data.total === 1 ? "sealed product" : "sealed products"}${q ? " match" : ", newest first"}`;
+  else if (data && items.length === 0 && !sealedTotal) status = data.incomplete ? "No saved cards match your search." : "No cards match your search.";
+  else if (data || sealedTotal) {
+    const counts = [
+      data && data.total !== null && (data.total > 0 || !sealedTotal) ? counted(data.total, "card") : "",
+      sealedTotal ? counted(sealedTotal, "sealed product") : "",
+    ].filter(Boolean).join(" and ");
+    status = `Page ${page}${pages === null ? "" : ` of ${pages}`}${counts ? ` · ${counts}` : ""}`;
+  }
+  /** A retry button disappears once used, so focus moves to the heading. */
+  const retry = (again: () => void) => () => { heading.current?.focus(); again(); };
+
   return (
-    <section aria-label="Sealed products" aria-busy={request.loading} className="mt-8">
-      <h2 ref={heading} tabIndex={-1} className="rounded text-xl font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-emerald-700">Sealed products</h2>
-      <div className="mt-2 flex h-10 items-center justify-between gap-4 text-sm leading-5 text-slate-600">
-        <p role="status" data-testid="sealed-preview-status" className="min-w-0">{status}{data && !data.first_download_complete && " Still downloading."}</p>
-        {data && data.total > 0 && <a href={sealedSearchPath(state)} onClick={all} className={`shrink-0 ${linkClass}`}>See all<span className="sr-only"> sealed products</span></a>}
-      </div>
-      <div className="mt-3 h-28">
-        {request.error ? (
-          <div role="alert" className="flex h-full flex-col items-start justify-center rounded-xl border border-red-200 bg-red-50 px-4 text-sm leading-5 text-red-800">
-            <p>We couldn’t load sealed products.</p>
-            {request.error.status === 401 ?
-              <Link href={`/login?${new URLSearchParams({ next: returnTo })}`} prefetch={false} className={linkClass}>Sign in</Link> :
-              <button type="button" onClick={() => { heading.current?.focus(); request.reload(); }} className={`mt-2 ${linkClass}`}>Try again</button>}
-          </div>
-        ) : data && data.total > 0 ? <Row products={data.products.slice(0, PREVIEW)} state={state} /> : (
-          <div className="flex h-full items-center justify-center rounded-xl border border-dashed border-slate-300 px-4 text-center text-sm text-slate-600">
-            {!data ? "Loading…" : data.first_download_complete ? "No sealed products to show here." : STILL_DOWNLOADING}
-          </div>
-        )}
-      </div>
-    </section>
+    <ResultsSection heading={heading} busy={query !== null && !answered} status={status}>
+      {query !== null && cardsOnly && <p className="mt-2 text-sm text-slate-600">Rarity, card type and Pokémon type describe cards only, so sealed products aren’t shown.</p>}
+      {shown?.cardError && <CardFailure error={shown.cardError} path={path} retry={retry(cards.retry)} />}
+      {shown?.sealedError && (
+        <div role="alert" className={`mt-4 ${errorClass}`}>
+          <p>We couldn’t load sealed products.</p>
+          <button type="button" onClick={retry(sealed.reload)} className={`mt-2 ${linkClass}`}>Try again<span className="sr-only"> for sealed products</span></button>
+        </div>
+      )}
+      {data && <CardWarning data={data} retry={retry(cards.retry)} />}
+      {products && !products.first_download_complete && <p role="status" className={`mt-4 ${warningClass}`}>{STILL_DOWNLOADING}</p>}
+      {beyond && <button type="button" onClick={firstPage} className={`mt-4 ${secondaryButton}`}>Go to page 1</button>}
+      {items.length > 0 && (
+        // Equal rows, so that a card and a product are the same size.
+        <ul className={`${RESULTS_GRID}${products?.products.length ? " auto-rows-fr" : ""}`}>
+          {items.map(([card, product]) => (
+            <Fragment key={`${card?.id} ${product?.id}`}>
+              {card && <CardTile card={card} state={state} />}
+              {product && <ProductTile product={product} href={listProductPath(product.id, state)} />}
+            </Fragment>
+          ))}
+        </ul>
+      )}
+      {shown && !beyond && (page > 1 || more) && <ResultPages page={page} pages={pages} more={more} turn={turn} />}
+    </ResultsSection>
   );
 }
 
-function SealedSearch() {
+type LastSealed = { query: string; data: SealedSearchResult };
+
+/** ``last`` and ``keep`` hold the list on screen for when this view is mounted again. */
+function SealedSearch({ last, keep }: { last: LastSealed | undefined; keep: (last: LastSealed) => void }) {
   const state = parseSealedSearch(useSearchParams());
   const path = sealedSearchPath(state);
   const query = sealedQuery(state);
@@ -149,7 +204,10 @@ function SealedSearch() {
     heading.current?.focus();
   }
 
-  const data = !results.error && results.data?.query === query ? results.data.data : undefined;
+  const current = !results.error && results.data?.query === query ? results.data.data : undefined;
+  // Shown while the same search is asked again, so that Back keeps the scroll position.
+  useEffect(() => { if (current) keep({ query, data: current }); }, [current, query, keep]);
+  const data = current ?? (!results.error && last?.query === query ? last.data : undefined);
   const lists = filters.data;
   const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
   const status = results.error ? "" : !data ? "Searching sealed products…" :
@@ -195,18 +253,21 @@ function SealedSearch() {
         <p role="status" data-testid="sealed-status" className="mt-2 text-sm text-slate-600">{status}</p>
         {data && !data.first_download_complete && <p role="status" className={`mt-3 ${warningClass}`}>{STILL_DOWNLOADING}</p>}
         {results.error && <LoadError error={results.error} returnTo={path} retry={() => { heading.current?.focus(); results.reload(); }} />}
-        {data && data.products.length > 0 && <div className="mt-5"><Tiles products={data.products} state={state} /></div>}
+        {data && data.products.length > 0 && <Tiles products={data.products} state={state} />}
         {data && data.total > 0 && <Pager page={state.page} pages={pages} turn={turn} />}
       </section>
     </>
   );
 }
 
-/** Cards and sealed products on one page. The card search itself is unchanged. */
+/** All is one list of cards and sealed products; Cards is the card search itself. */
 export function Catalog() {
   const params = useSearchParams();
   const asked = params.get("kind");
   const kind: Kind | undefined = asked === "card" || asked === "sealed" ? asked : undefined;
+  // Held here: a hidden page reads the next page's address, which for a product has
+  // no view, so the Sealed search is mounted afresh when Back returns to it.
+  const [sealed, setSealed] = useState<LastSealed>();
   // The text searched for carries over; each view's own filters do not.
   function choose(next: Kind | undefined) {
     const { q } = parseSearch(address());
@@ -216,8 +277,8 @@ export function Catalog() {
   return (
     <>
       <div className="mb-8 -mt-6"><KindSwitch value={kind} choose={choose} /></div>
-      {kind === "sealed" ? <SealedSearch /> :
-        <CardSearch between={kind ? undefined : <Preview q={parseSearch(params).q} returnTo={searchPath(parseSearch(params))} />} />}
+      {kind === "sealed" ? <SealedSearch last={sealed} keep={setSealed} /> :
+        <CardSearch Results={kind ? undefined : CombinedResults} />}
     </>
   );
 }

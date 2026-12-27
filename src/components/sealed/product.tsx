@@ -62,7 +62,9 @@ export function SealedProductView({ id, backPath, selfPath }: { id: string; back
   if (product && product !== kept) setKept(product);
   return (
     <>
-      <p className="mb-6 text-sm"><Link href={backPath} prefetch={false} className={linkClass}>Back to sealed products</Link></p>
+      <p className="mb-6 text-sm"><Link href={backPath} prefetch={false} className={linkClass}>
+        {backPath.includes("kind=sealed") ? "Back to sealed products" : "Back to search results"}
+      </Link></p>
       <div ref={content} tabIndex={-1} aria-busy={known && request.loading} className="rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-emerald-700">
         {missing ? (
           <>

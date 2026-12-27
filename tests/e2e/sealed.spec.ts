@@ -27,7 +27,8 @@ const heading = (page: Page, name: string) => main(page).getByRole("heading", { 
 const fact = (page: Page, region: string, label: string) =>
   main(page).getByRole("region", { name: region }).locator(`dt:text-is("${label}") + dd`).first();
 const fits = (page: Page) => expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-const preview = (page: Page) => main(page).getByTestId("sealed-preview-status");
+const listed = (page: Page) => main(page).getByTestId("search-status");
+const results = (page: Page) => main(page).getByRole("region", { name: "Search results" });
 const sealedStatus = (page: Page) => main(page).getByTestId("sealed-status");
 const account = (page: Page) => page.getByRole("navigation", { name: "Account" });
 
@@ -38,11 +39,17 @@ async function signIn(page: Page, credentials: { email: string; password: string
   await form.getByRole("button", { name: "Sign in", exact: true }).click();
 }
 
+/** The browser's local date, which the pages send. */
+const localDay = (page: Page) => page.evaluate(() => {
+  const now = new Date();
+  return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(part => String(part).padStart(2, "0")).join("-");
+});
+
 async function setup(page: Page, auth: Auth, baseURL: string) {
   const credentials = await auth.seed(); await auth.login(page, credentials);
   const user = (await (await page.request.get("/api/auth/me")).json()).id as string;
   const post = async (data: Record<string, unknown>) => {
-    const response = await page.request.post(`/api/users/${user}/portfolio/transactions`, { headers: { Origin: baseURL }, data });
+    const response = await page.request.post(`/api/users/${user}/portfolio/transactions`, { headers: { Origin: baseURL }, data: { traded_on: await localDay(page), ...data } });
     expect(response.status()).toBe(201);
     return (await response.json()).id as string;
   };
@@ -89,23 +96,31 @@ test("portfolio-24 all, cards and sealed search keep their view through reload, 
   await button(page, "Search").click();
   await expect(sealedStatus(page)).toHaveText("No sealed products match your search.");
 
-  // All shows up to four sealed matches above the card results.
+  // All is one list; nothing is asked for until there is enough to search.
   await page.goto("/dashboard/cards");
-  await expect(preview(page)).toHaveText("5 sealed products, newest first");
-  await expect(main(page).getByRole("region", { name: "Sealed products", exact: true }).getByRole("listitem")).toHaveCount(4);
+  await expect(listed(page)).toHaveText("Enter at least 2 characters or choose a filter to search.");
+  await page.goto("/dashboard/cards?q=synthetic");
+  await expect(listed(page)).toHaveText("Page 1 of 1 · 5 sealed products");
+  await expect(results(page).getByRole("listitem")).toHaveCount(5);
+  await expect(results(page).getByRole("link", { name: /^Sealed/ })).toHaveCount(5);
   await expect(show(page, "All")).toBeChecked();
   await fits(page);
   // By keyboard: the arrows move between the three views.
   await show(page, "All").focus();
   await page.keyboard.press("ArrowRight");
-  await expect(page).toHaveURL("/dashboard/cards?kind=card");
-  await expect(main(page).getByRole("region", { name: "Sealed products", exact: true })).toHaveCount(0);
+  await expect(page).toHaveURL("/dashboard/cards?kind=card&q=synthetic");
+  await expect(listed(page)).toHaveText("No cards match your search.");
+  await expect(results(page).getByRole("link", { name: /^Sealed/ })).toHaveCount(0);
   await choose(page, "All");
   await field(page, "Card name").fill("booster");
   await main(page).getByRole("search", { name: "Cards" }).getByRole("button", { name: "Search", exact: true }).click();
-  await expect(preview(page)).toHaveText("2 sealed products match");
-  await expect(main(page).getByTestId("search-status")).toHaveText("No cards match your search.");
-  await main(page).getByRole("link", { name: "See all sealed products" }).click();
+  await expect(listed(page)).toHaveText("Page 1 of 1 · 2 sealed products");
+  await results(page).getByRole("link", { name: /Synthetic Booster Box/ }).click();
+  await expect(heading(page, "Synthetic Booster Box")).toBeVisible();
+  await main(page).getByRole("link", { name: "Back to search results", exact: true }).click();
+  await expect(page).toHaveURL("/dashboard/cards?q=booster");
+  await expect(listed(page)).toHaveText("Page 1 of 1 · 2 sealed products");
+  await choose(page, "Sealed");
   await expect(page).toHaveURL("/dashboard/cards?kind=sealed&q=booster");
   await expect(sealedStatus(page)).toHaveText("Page 1 of 1 · 2 products");
   await main(page).getByRole("link", { name: /Synthetic Booster Box/ }).click();
@@ -123,8 +138,8 @@ test("portfolio-24 all, cards and sealed search keep their view through reload, 
   await page.unrouteAll();
   await page.route(url => url.pathname === "/api/sealed", route => route.fulfill({ status: 503, json: { detail: "Unavailable" } }));
   await page.goto("/dashboard/cards?q=testmon");
-  await expect(main(page).getByRole("alert")).toContainText("couldn’t load");
-  await expect(main(page).getByTestId("search-status")).toHaveText("Page 1 of 2 · 30 cards");
+  await expect(main(page).getByRole("alert")).toContainText("couldn’t load sealed products");
+  await expect(listed(page)).toHaveText("Page 1 of 2 · 30 cards");
 });
 
 test("portfolio-25 buy, open and add pulls, then every page shows the same numbers", async ({ page, auth, baseURL }) => {
@@ -336,48 +351,240 @@ test("portfolio-29 every pull match is reachable, openings are told apart and an
   expect(user).toBeTruthy();
 });
 
-test("portfolio-30 the sealed preview keeps one height, and a lost session returns to the whole search", async ({ page, auth }) => {
+test("portfolio-30 the list appears once, survives a failure, and a lost session returns to the whole search", async ({ page, auth }) => {
   const credentials = await auth.seed(); await auth.login(page, credentials);
   auth.stage("assertions");
-  const top = () => main(page).getByRole("heading", { name: "Results", exact: true }).evaluate(node => Math.round(node.getBoundingClientRect().top + window.scrollY));
+  const items = results(page).getByRole("listitem");
   for (const width of [360, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
     await page.route(url => url.pathname === "/api/sealed", async route => { await gate; await route.continue(); });
     await page.goto("/dashboard/cards?q=synthetic");
-    await expect(main(page).getByTestId("search-status")).toHaveText("No cards match your search.");
-    await expect(preview(page)).toHaveText("Searching sealed products…");
-    const loading = await top();
+    await expect(listed(page)).toHaveText("Searching sealed products…");
+    await expect(items).toHaveCount(0);
     release();
-    await expect(preview(page)).toHaveText("5 sealed products match");
-    expect(await top(), `found ${width}`).toBe(loading);
+    await expect(listed(page)).toHaveText("Page 1 of 1 · 5 sealed products");
+    await expect(items).toHaveCount(5);
     await fits(page);
     await page.unrouteAll();
-    await page.goto("/dashboard/cards?q=testmon");
-    await expect(preview(page)).toHaveText("No sealed products match your search.");
-    await expect(main(page).getByTestId("search-status")).toHaveText("Page 1 of 2 · 30 cards");
-    expect(await top(), `empty ${width}`).toBe(loading);
   }
   auth.allow("/api/sealed", 503);
   await page.route(url => url.pathname === "/api/sealed", route => route.fulfill({ status: 503, json: { detail: "Unavailable" } }));
-  const before = await top();
-  await page.reload();
+  await page.goto("/dashboard/cards?q=testmon");
   await expect(main(page).getByRole("alert")).toContainText("couldn’t load sealed products");
-  await expect(main(page).getByTestId("search-status")).toHaveText("Page 1 of 2 · 30 cards");
-  expect(await top(), "error").toBe(before);
+  await expect(listed(page)).toHaveText("Page 1 of 2 · 30 cards");
+  await expect(items).toHaveCount(24);
   await page.unrouteAll();
+  await button(page, "Try again for sealed products").click();
+  await expect(main(page).getByRole("alert")).toHaveCount(0);
+  await expect(items).toHaveCount(24);
 
   const search = "/dashboard/cards?q=testmon&type=Water";
   await page.goto(search);
-  await expect(preview(page)).toHaveText("No sealed products match your search.");
-  await expect(main(page).getByTestId("search-status")).toHaveText(/cards/);
+  await expect(main(page).getByText(/sealed products aren’t shown/)).toBeVisible();
+  // Every request of this page is answered before the session ends.
+  await expect(listed(page)).toHaveText("Page 1 of 2 · 30 cards");
+  await expect(main(page).getByText(/^Loading (sets|filters)…$/)).toHaveCount(0);
   auth.invalidate(credentials.email, "revoke");
-  for (const path of ["/api/sealed", "/api/cards", "/api/auth/me"]) auth.allow(path, 401);
+  for (const path of ["/api/cards", "/api/auth/me"]) auth.allow(path, 401);
   auth.stage("redirects");
   await field(page, "Card name").fill("oddmon");
   await main(page).getByRole("search", { name: "Cards" }).getByRole("button", { name: "Search", exact: true }).click();
   await expect(page).toHaveURL(`/login?${new URLSearchParams({ next: "/dashboard/cards?q=oddmon&type=Water" })}`);
+});
+
+test("portfolio-32 All alternates and pages both sources, and a product leads back to the same page", async ({ page, auth, baseURL }) => {
+  const credentials = await auth.seed();
+  // The real cards, beside 30 made-up products: a second page of each.
+  const product = (n: number) => ({ id: "sealed-box", name: `Made-up Product ${n}`, type: "Tin", set_id: null, set_name: "Synthetic New Set", image_url: null, market_price: null, price_updated_at: null });
+  await page.route(url => url.pathname === "/api/sealed", route => {
+    const number = Number(new URL(route.request().url()).searchParams.get("page") ?? "1");
+    return route.fulfill({ json: { products: Array.from({ length: number === 1 ? 24 : 6 }, (_, n) => product(n + (number - 1) * 24 + 1)), page: number, page_size: 24, total: 30, first_download_complete: true } });
+  });
+  auth.stage("redirects");
+  const search = "/dashboard/cards?q=testmon&page=2";
+  const detail = "/dashboard/sealed/sealed-box?from=all&q=testmon&page=2";
+  await page.goto(detail);
+  await expect(page).toHaveURL(`/login?${new URLSearchParams({ next: detail })}`);
+  await signIn(page, credentials);
+  await expect(page).toHaveURL(detail);
+  auth.stage("assertions");
+  await main(page).getByRole("link", { name: "Back to search results", exact: true }).click();
+  await expect(page).toHaveURL(search);
+  await expect(listed(page)).toHaveText("Page 2 of 2 · 30 cards and 30 sealed products");
+  const items = results(page).getByRole("listitem");
+  await expect(items).toHaveCount(12);
+  await expect(items.nth(0)).toContainText("Testmon 25");
+  await expect(items.nth(1)).toContainText("Made-up Product 25");
+  await expect(items.nth(2)).toContainText("Testmon 26");
+  const sizes = await items.evaluateAll(nodes => new Set(nodes.map(node => `${Math.round(node.getBoundingClientRect().width)}x${Math.round(node.getBoundingClientRect().height)}`)).size);
+  expect(sizes).toBe(1);
+
+  // By keyboard: from the Search button on to the tiles, in the order shown.
+  await main(page).getByRole("button", { name: "Clear", exact: true }).focus();
+  await page.keyboard.press("Tab");
+  await expect(results(page).getByRole("link", { name: /Testmon 25/ })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(results(page).getByRole("link", { name: /^Sealed ?Made-up Product 25 / })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(heading(page, "Synthetic Booster Box")).toBeVisible();
+  auth.allow(`/api/users/${await userId(page)}/portfolio/sealed/sealed-box`, 404); // Not traded yet.
+  await button(page, "Buy").click();
+  await field(page, "Price per product (USD)").fill("1.00");
+  await button(page, "Save").click();
+  await expect(main(page).getByText("Transaction saved.")).toBeVisible();
+  await main(page).getByRole("link", { name: "Back to search results", exact: true }).click();
+  await expect(page).toHaveURL(search);
+  await expect(listed(page)).toHaveText("Page 2 of 2 · 30 cards and 30 sealed products");
+  await page.reload();
+  await expect(items).toHaveCount(12);
+  await results(page).getByRole("button", { name: "Previous", exact: true }).click();
+  await expect(listed(page)).toHaveText("Page 1 of 2 · 30 cards and 30 sealed products");
+  await expect(items).toHaveCount(48);
+  expect(baseURL).toBeTruthy();
+});
+
+const made = (count: number) => ({
+  products: Array.from({ length: count }, (_, n) => ({ id: "sealed-box", name: `Made-up Product ${n + 1}`, type: "Tin", set_id: null, set_name: "Synthetic New Set", image_url: null, market_price: null, price_updated_at: null }))
+    .map((item, n) => ({ ...item, id: n ? `made-${n}` : item.id })),
+  page: 1, page_size: 24, total: count, first_download_complete: true,
+});
+
+/** Holds /api/sealed until released; ``answer`` then replaces the real one. */
+async function holdSealed(page: Page, answer?: object) {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route(url => url.pathname === "/api/sealed", async route => {
+    await gate;
+    await (answer ? route.fulfill({ json: answer }) : route.continue()).catch(() => {});
+  });
+  return release;
+}
+
+test("portfolio-33 Back to All keeps the scroll position on a phone, as Cards does", async ({ page, auth }) => {
+  const credentials = await auth.seed(); await auth.login(page, credentials);
+  auth.stage("assertions");
+  await page.setViewportSize({ width: 360, height: 740 });
+  const scrolled = () => page.evaluate(() => Math.round(window.scrollY));
+  /** Opens a tile from the middle of the list and comes Back; how far off is the page? */
+  async function offset(view: string, listCount: number) {
+    await page.unrouteAll();
+    await page.route(url => url.pathname === "/api/sealed", route => route.fulfill({ json: made(24) }));
+    await page.goto(view);
+    await expect(results(page).getByRole("listitem")).toHaveCount(listCount);
+    await expect(main(page).getByText(/^Loading (sets|filters)…$/)).toHaveCount(0);
+    const tile = results(page).getByRole("link", { name: /Testmon 10/ });
+    await tile.evaluate(node => node.scrollIntoView({ block: "center" }));
+    const before = await scrolled();
+    expect(before).toBeGreaterThan(1500);
+    await tile.click();
+    await expect(main(page).getByRole("heading", { level: 1, name: "Testmon 10" })).toBeVisible();
+    // The products are held back: the list is there without their new answer.
+    await page.unrouteAll();
+    const release = await holdSealed(page, made(24));
+    await page.goBack();
+    await expect(results(page).getByRole("listitem")).toHaveCount(listCount);
+    await expect.poll(async () => Math.abs(await scrolled() - before)).toBeLessThan(300);
+    // Settled once the signed-in header is back above the list.
+    await expect(page.getByRole("button", { name: "Sign out", exact: true }).filter({ visible: true })).toBeVisible();
+    await expect.poll(async () => { const first = await scrolled(); await page.waitForTimeout(250); return first === await scrolled(); }).toBe(true);
+    const moved = await scrolled() - before;
+    release();
+    await expect(results(page).getByRole("listitem")).toHaveCount(listCount);
+    expect(await scrolled() - before).toBe(moved);
+    return moved;
+  }
+  const cards = await offset("/dashboard/cards?kind=card&q=testmon", 24);
+  const all = await offset("/dashboard/cards?q=testmon", 48);
+  expect(Math.abs(all - cards)).toBeLessThanOrEqual(2);
+});
+
+test("portfolio-35 Back to Sealed keeps the scroll position, as Cards does", async ({ page, auth }) => {
+  const credentials = await auth.seed(); await auth.login(page, credentials);
+  auth.stage("assertions");
+  auth.allow("/api/sealed/made-15", 404); // The made-up product has no page of its own.
+  const scrolled = () => page.evaluate(() => Math.round(window.scrollY));
+  const items = (region: string) => main(page).getByRole("region", { name: region, exact: true }).getByRole("listitem");
+  /** Opens a tile further down the list and comes Back; how far off is the page? */
+  async function offset(view: string, region: string, name: RegExp) {
+    await page.unrouteAll();
+    await page.route(url => url.pathname === "/api/sealed", route => route.fulfill({ json: made(24) }));
+    await page.goto(view);
+    await expect(items(region)).toHaveCount(24);
+    await expect(main(page).getByText(/^Loading (sets|filters)…$/)).toHaveCount(0);
+    await page.waitForLoadState("networkidle");
+    const tile = items(region).getByRole("link", { name });
+    await tile.evaluate(node => node.scrollIntoView({ block: "center" }));
+    const before = await scrolled();
+    expect(before).toBeGreaterThan(500);
+    await tile.click();
+    await expect(main(page).getByRole("link", { name: /^Back to/ })).toBeVisible();
+    // The products are held back: the list is there without their new answer.
+    await page.unrouteAll();
+    const release = await holdSealed(page, made(24));
+    await page.goBack();
+    await expect(items(region)).toHaveCount(24);
+    // Settled once the signed-in header is back above the list.
+    await expect(page.getByRole("button", { name: "Sign out", exact: true }).filter({ visible: true })).toBeVisible();
+    await expect.poll(async () => { const first = await scrolled(); await page.waitForTimeout(250); return first === await scrolled(); }).toBe(true);
+    const moved = await scrolled() - before;
+    release();
+    await expect(items(region)).toHaveCount(24);
+    expect(await scrolled() - before).toBe(moved);
+    return moved;
+  }
+  for (const width of [360, 1280]) {
+    await page.setViewportSize({ width, height: 740 });
+    const cards = await offset("/dashboard/cards?kind=card&q=testmon", "Search results", /Testmon 16/);
+    const sealed = await offset("/dashboard/cards?kind=sealed", "Sealed results", /Made-up Product 16 /);
+    expect(Math.abs(sealed - cards), `${width}: sealed ${sealed}, cards ${cards}`).toBeLessThanOrEqual(2);
+  }
+});
+
+test("portfolio-34 retries keep the list, a late page offers page 1, and a sealed 401 returns to the search", async ({ page, auth }) => {
+  const credentials = await auth.seed(); await auth.login(page, credentials);
+  auth.stage("assertions");
+  const items = results(page).getByRole("listitem");
+  auth.allow("/api/sealed", 503);
+  await page.route(url => url.pathname === "/api/sealed", route => route.fulfill({ status: 503, json: { detail: "Unavailable" } }));
+  await page.goto("/dashboard/cards?q=testmon");
+  await expect(items).toHaveCount(24);
+  await page.unrouteAll();
+  const release = await holdSealed(page, made(2));
+  await button(page, "Try again for sealed products").click();
+  await expect(listed(page)).toHaveText("Searching sealed products…");
+  await expect(items).toHaveCount(24);
+  release();
+  await expect(items).toHaveCount(26);
+  await page.unrouteAll();
+
+  // Cards fail on a page past the end of the products.
+  auth.allow("/api/cards", 503);
+  await page.route(url => url.pathname === "/api/cards", route => route.fulfill({ status: 503, json: { detail: "Unavailable" } }));
+  await page.goto("/dashboard/cards?q=synthetic&page=3");
+  await expect(listed(page)).toHaveText("No sealed products on page 3.");
+  await expect(button(page, "Try again")).toBeVisible();
+  await page.unrouteAll();
+  await button(page, "Go to page 1").click();
+  await expect(listed(page)).toHaveText("Page 1 of 1 · 5 sealed products");
+  await expect(main(page).getByText(/^Loading (sets|filters)…$/)).toHaveCount(0);
+
+  // The session ends after the cards have answered and before the products have.
+  const search = "/dashboard/cards?q=testmon&page=2";
+  const late = await holdSealed(page);
+  await page.goto(search);
+  await expect(listed(page)).toHaveText("Searching sealed products…");
+  await expect(main(page).getByText(/^Loading (sets|filters)…$/)).toHaveCount(0);
+  auth.invalidate(credentials.email, "revoke");
+  for (const path of ["/api/sealed", "/api/auth/me"]) auth.allow(path, 401);
+  auth.stage("redirects");
+  late();
+  await expect(page).toHaveURL(`/login?${new URLSearchParams({ next: search })}`);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await signIn(page, credentials);
+  await expect(page).toHaveURL(search);
+  await expect(listed(page)).toHaveText("Page 2 of 2 · 30 cards");
 });
 
 const LONG = "W".repeat(120);
@@ -391,6 +598,10 @@ test("portfolio-31 long unbroken names fit a phone screen on every new and chang
   await post({ sealed_product_id: "sealed-box", type: "SELL", quantity: 1, price_per_unit: "80.00" });
   auth.stage("assertions");
   await page.setViewportSize({ width: 360, height: 740 });
+  const images = new Set<object>();
+  page.on("request", request => { if (new URL(request.url()).hostname === "images.example.test") images.add(request); });
+  page.on("requestfinished", request => images.delete(request));
+  page.on("requestfailed", request => images.delete(request));
   // The real answers, with every name made long.
   await page.route(url => /^\/api\/(cards|sealed|users)/.test(url.pathname), async route => {
     const response = await route.fetch();
@@ -423,5 +634,7 @@ test("portfolio-31 long unbroken names fit a phone screen on every new and chang
   await button(page, "Save pulled card").click();
   await expect(main(page).getByTestId("pulls-saved")).toContainText(LONG);
   await width("saved pulls");
+  // Removing the made-up answers while an image is still being answered makes its handler fail.
+  await expect.poll(async () => { await page.waitForTimeout(500); return images.size; }).toBe(0);
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });

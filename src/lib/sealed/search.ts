@@ -1,5 +1,5 @@
 /** Sealed product search state as it appears in page addresses and API queries. */
-import { CARDS_PATH, parseSearch, type SearchParamsSource } from "../cards/search";
+import { CARDS_PATH, parseSearch, searchQuery, type CardSearchState, type SearchParamsSource } from "../cards/search";
 
 export type SealedSearchState = { q: string; set: string; type: string; page: number };
 
@@ -36,6 +36,12 @@ export function sealedSearchPath(state: SealedSearchState): string {
 export function sealedProductPath(id: string, state?: SealedSearchState): string {
   const query = state ? sealedQuery(state) : "";
   return `${SEALED_PATH}/${encodeURIComponent(id)}${query ? `?${query}` : ""}`;
+}
+
+/** A product opened from the list of cards and products, which the way back returns to. */
+export function listProductPath(id: string, state: CardSearchState): string {
+  const query = searchQuery(state);
+  return `${SEALED_PATH}/${encodeURIComponent(id)}?from=all${query ? `&${query}` : ""}`;
 }
 
 export function isProductId(id: string): boolean {

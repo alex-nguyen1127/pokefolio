@@ -198,8 +198,8 @@ test('the search page shows all, cards or sealed, and each source can fail alone
   const card = { 'GET /api/cards/sets': { sets: [], stale: false, incomplete: false }, 'GET /api/cards/filters': { rarities: [], categories: [], types: [], stale: false, incomplete: false }, 'GET /api/cards': cards };
   serve({ ...card, 'GET /api/sealed': found([1, 2, 3, 4, 5].map(n => product({ id: `box${n}`, name: `Box ${n}` }))) });
   await at('/dashboard/cards?q=te', Catalog);
-  assert.equal(container.querySelectorAll('section[aria-label="Sealed products"] li').length, 4);
-  assert.equal(container.querySelectorAll('section[aria-label="Search results"] li').length, 1);
+  assert.equal(container.querySelectorAll('section[aria-label="Search results"] li').length, 6);
+  assert.equal(container.querySelectorAll('section[aria-label="Sealed products"]').length, 0);
   assert.equal(sent('GET', '/api/sealed')[0].url, '/api/sealed?q=te');
   await reset(); serve({ ...card, 'GET /api/sealed': failure(500) });
   await at('/dashboard/cards?q=te', Catalog);
@@ -315,6 +315,7 @@ test('history says Opened and Pulled from, and explains why a delete is refused'
 });
 
 const noCards = { sets: [], stale: false, incomplete: false };
+const lookups = { 'GET /api/cards/sets': noCards, 'GET /api/cards/filters': { rarities: [], categories: [], types: [], stale: false, incomplete: false } };
 const chooseCard = async () => {
   await set('Pulled card name', 'Testmon'); await submit('form[role="search"]');
   await act(async () => [...container.querySelectorAll('li button')].find(node => node.textContent.includes('Testmon')).click());
@@ -345,6 +346,7 @@ test('unknown printings are never saved as none without being chosen', async () 
     routes['GET /api/cards/card1'] = card;
     await press('Retry printings');
     assert.equal(byLabel('Printing').value, 'holofoil'); assert.equal(text().includes('couldn’t load this card’s printings'), false);
+    assert.equal(text().includes('Choose a printing, or load'), false, 'the message leaves with the retry');
   }
   await reset();
   serve({ [`GET ${api}/portfolio/sealed/box`]: holding(), 'GET /api/cards/sets': noCards, 'GET /api/cards': cards, 'GET /api/cards/card1': failure(503), [`POST ${trades}`]: saved });
@@ -370,11 +372,14 @@ test('openings of one day are told apart, and closing returns to the button used
   assert.equal(document.activeElement, adders()[1]);
 });
 
-test('a session ending in All returns to the whole card search', async () => {
-  serve({ 'GET /api/cards/sets': noCards, 'GET /api/cards/filters': { rarities: [], categories: [], types: [], stale: false, incomplete: false },
-    'GET /api/cards': cards, 'GET /api/sealed': failure(401) });
-  await at('/dashboard/cards?q=te&type=Water&page=2', Catalog);
-  assert.deepEqual([...new Set(replacements)], [`/login?${new URLSearchParams({ next: '/dashboard/cards?q=te&type=Water&page=2' })}`]);
+test('a session ending in All returns to the whole card search, whichever source says so', async () => {
+  for (const [path, more] of [['/dashboard/cards?q=te&type=Water&page=2', { 'GET /api/cards': failure(401) }],
+    ['/dashboard/cards?q=te&set=setb&page=2', { 'GET /api/cards': cards, 'GET /api/sealed': failure(401) }]]) {
+    await reset(); replacements.length = 0;
+    serve({ ...lookups, ...more });
+    await at(path, Catalog);
+    assert.deepEqual([...new Set(replacements)], [`/login?${new URLSearchParams({ next: path })}`]);
+  }
 });
 
 test('analytics shows openings when nothing is owned, and only the start message when nothing was recorded', async () => {
@@ -402,4 +407,165 @@ test('after openings only, the dashboard’s words are true in every view', asyn
     assert.match(text(), words); assert.match(text(), /Realized profit so far/);
     assert.equal(/past sales|first purchase/.test(text()), false);
   }
+});
+
+const tiles = () => [...container.querySelectorAll('section[aria-label="Search results"] li a')];
+const names = () => tiles().map(node => node.querySelector('span.block').textContent);
+const status = () => container.querySelector('[data-testid="search-status"]').textContent;
+const cardList = (count, more = {}) => ({ ...cards, total: count, cards: Array.from({ length: count }, (_, n) => ({ ...cards.cards[0], id: `c${n}`, name: `Card ${n}` })), ...more });
+const productList = (count, more = {}) => found(Array.from({ length: count }, (_, n) => product({ id: `p${n}`, name: `Product ${n}` })), more);
+const all = async (answers, path = '/dashboard/cards?q=te') => { await reset(); serve({ ...lookups, ...answers }); await at(path, Catalog); };
+
+test('All alternates cards and products, names which are sealed, and links back to the list', async () => {
+  await all({ 'GET /api/cards': cardList(3), 'GET /api/sealed': productList(1) });
+  assert.deepEqual(names(), ['Card 0', 'SealedProduct 0', 'Card 1', 'Card 2']);
+  assert.equal(status(), 'Page 1 of 1 · 3 cards and 1 sealed product');
+  assert.equal(tiles()[1].getAttribute('href'), '/dashboard/sealed/p0?from=all&q=te');
+  assert.match(tiles()[1].textContent, /Booster Box · Test Set\$120\.00/);
+  await all({ 'GET /api/cards': cardList(1), 'GET /api/sealed': productList(3) });
+  assert.deepEqual(names(), ['Card 0', 'SealedProduct 0', 'SealedProduct 1', 'SealedProduct 2']);
+  assert.equal(status(), 'Page 1 of 1 · 1 card and 3 sealed products');
+  await all({ 'GET /api/cards': cardList(2), 'GET /api/sealed': productList(0) });
+  assert.equal(status(), 'Page 1 of 1 · 2 cards', 'exactly as with cards alone');
+});
+
+test('All pages both sources together, with unequal and unknown totals', async () => {
+  // Cards run to page 2, products to page 3.
+  await all({ 'GET /api/cards': cardList(0, { total: 30, page: 3 }), 'GET /api/sealed': productList(2, { total: 50, page: 3 }) }, '/dashboard/cards?q=te&page=3');
+  assert.equal(sent('GET', '/api/cards')[0].url, '/api/cards?q=te&page=3');
+  assert.equal(sent('GET', '/api/sealed')[0].url, '/api/sealed?q=te&page=3');
+  assert.equal(status(), 'Page 3 of 3 · 30 cards and 50 sealed products');
+  assert.equal(button('Next').disabled, true); assert.equal(button('Previous').disabled, false);
+  await all({ 'GET /api/cards': cardList(2, { total: 26, has_more: false }), 'GET /api/sealed': productList(0, { total: 50 }) }, '/dashboard/cards?q=te&page=2');
+  assert.equal(status(), 'Page 2 of 3 · 26 cards and 50 sealed products'); assert.equal(button('Next').disabled, false);
+  await all({ 'GET /api/cards': cardList(1, { total: null, has_more: true }), 'GET /api/sealed': productList(1) });
+  assert.equal(status(), 'Page 1 · 1 sealed product'); assert.equal(button('Next').disabled, false);
+  await all({ 'GET /api/cards': cardList(0, { total: 30 }), 'GET /api/sealed': productList(0, { total: 5 }) }, '/dashboard/cards?q=te&page=9');
+  assert.equal(status(), 'There are no results on page 9.'); assert.ok(button('Go to page 1'));
+  assert.equal(container.querySelector('nav[aria-label="Pagination"]'), null);
+});
+
+test('All shows one source when the other fails, and retries only that one', async () => {
+  let broken = true;
+  await all({ 'GET /api/cards': cardList(1), 'GET /api/sealed': () => broken ? failure(500) : productList(1) });
+  assert.equal(status(), 'Page 1 of 1 · 1 card'); assert.deepEqual(names(), ['Card 0']);
+  broken = false;
+  const before = sent('GET', '/api/cards').length;
+  await press('Try again for sealed products');
+  assert.deepEqual(names(), ['Card 0', 'SealedProduct 0']);
+  assert.equal(sent('GET', '/api/cards').length, before);
+  broken = true;
+  await all({ 'GET /api/cards': () => broken ? failure(503) : cardList(1), 'GET /api/sealed': productList(1) });
+  assert.deepEqual(names(), ['SealedProduct 0']); assert.equal(status(), 'Page 1 of 1 · 1 sealed product');
+  const asked = sent('GET', '/api/sealed').length;
+  broken = false;
+  await press('Try again');
+  assert.deepEqual(names(), ['Card 0', 'SealedProduct 0']); assert.equal(sent('GET', '/api/sealed').length, asked);
+});
+
+test('All waits for both answers, and never mixes two searches', async () => {
+  const held = [];
+  await all({ 'GET /api/cards': cardList(1), 'GET /api/sealed': url => new Promise(release => held.push(() => release(Response.json(productList(url.includes('q=te') ? 2 : 1))))) });
+  assert.deepEqual(names(), []); assert.equal(status(), 'Searching sealed products…');
+  await set('Card name', 'other'); await submit('form[role="search"]');
+  assert.deepEqual(names(), []);
+  await act(async () => held.at(-1)()); 
+  assert.deepEqual(names(), ['Card 0', 'SealedProduct 0']);
+  await act(async () => held[0]());
+  assert.deepEqual(names(), ['Card 0', 'SealedProduct 0'], 'the older answer is ignored');
+});
+
+test('All asks for cards only with card filters, both with a set, and nothing without enough to search', async () => {
+  await all({ 'GET /api/cards': cardList(1) }, '/dashboard/cards?q=te&rarity=Rare');
+  assert.equal(sent('GET', '/api/sealed').length, 0); assert.match(text(), /sealed products aren’t shown/);
+  assert.equal(status(), 'Page 1 of 1 · 1 card');
+  await all({ 'GET /api/cards': cardList(1), 'GET /api/sealed': productList(1) }, '/dashboard/cards?set=setb');
+  assert.equal(sent('GET', '/api/sealed')[0].url, '/api/sealed?set=setb'); assert.equal(sent('GET', '/api/cards')[0].url, '/api/cards?set=setb');
+  await all({}, '/dashboard/cards?q=t');
+  assert.equal(sent('GET', '/api/cards').length + sent('GET', '/api/sealed').length, 0);
+  assert.equal(status(), 'Enter at least 2 characters or choose a filter to search.');
+});
+
+test('All keeps card warnings and the first-download notice', async () => {
+  await all({ 'GET /api/cards': cardList(0, { total: null, stale: true, incomplete: true }), 'GET /api/sealed': productList(0, { first_download_complete: false }) });
+  assert.equal(status(), 'No saved cards match your search.');
+  assert.match(text(), /may be out of date/); assert.match(text(), /some matches may be missing/); assert.match(text(), /first download/);
+});
+
+const shownAgain = async (path, component) => {
+  dom.window.history.replaceState(null, '', path);
+  container = document.createElement('div'); document.body.append(container); root = createRoot(container);
+  return mode => act(async () => root.render(React.createElement(AuthProvider, { initialState: { status: 'authenticated', user, error: null } },
+    React.createElement(React.Activity, { mode }, React.createElement(component)))));
+};
+
+test('a page shown again keeps its list while products are asked for again, in All and Sealed', async () => {
+  for (const path of ['/dashboard/cards?q=te', '/dashboard/cards?kind=sealed&q=te']) {
+    await reset(); let held = false;
+    serve({ ...lookups, 'GET /api/sealed/filters': lists, 'GET /api/cards': cardList(1), 'GET /api/sealed': () => held ? new Promise(() => {}) : productList(2) });
+    const show = await shownAgain(path, Catalog);
+    await show('visible');
+    const before = container.querySelectorAll('ul li a').length;
+    assert.ok(before >= 2);
+    held = true;
+    await show('hidden'); await show('visible');
+    assert.equal(container.querySelectorAll('ul li a').length, before, path);
+  }
+});
+
+test('one failed source on a page past the other’s end never counts too few pages, and offers both ways out', async () => {
+  const cases = [
+    [{ 'GET /api/cards': failure(503), 'GET /api/sealed': productList(0, { total: 5, page: 3 }) }, 'No sealed products on page 3.', 'Try again'],
+    [{ 'GET /api/cards': failure(503), 'GET /api/sealed': productList(0, { page: 3 }) }, 'No sealed products on page 3.', 'Try again'],
+    [{ 'GET /api/cards': cardList(0, { total: 30, page: 3 }), 'GET /api/sealed': failure(500) }, 'No cards on page 3.', 'Try again for sealed products'],
+    [{ 'GET /api/cards': failure(503), 'GET /api/sealed': failure(500) }, '', 'Try again'],
+  ];
+  for (const [answers, words, again] of cases) {
+    await all(answers, '/dashboard/cards?q=te&page=3');
+    assert.equal(status(), words); assert.ok(button(again), again);
+    assert.equal(container.querySelector('nav[aria-label="Pagination"]'), null);
+    await press('Go to page 1');
+    assert.equal(window.location.search, '?q=te');
+  }
+  // Items on the page, but a total that says there are fewer pages.
+  await all({ 'GET /api/cards': failure(503), 'GET /api/sealed': productList(1, { total: 5, page: 3 }) }, '/dashboard/cards?q=te&page=3');
+  assert.equal(status(), 'Page 3 · 5 sealed products'); assert.equal(text().includes('of 1'), false);
+});
+
+test('asking one source again keeps what is on screen, and another search never shows it', async () => {
+  const hold = () => new Promise(() => {});
+  let sealedAnswer = () => failure(500);
+  await all({ 'GET /api/cards': cardList(2), 'GET /api/sealed': () => sealedAnswer() });
+  sealedAnswer = hold;
+  await press('Try again for sealed products');
+  assert.deepEqual(names(), ['Card 0', 'Card 1']); assert.equal(status(), 'Searching sealed products…');
+  let cardAnswer = () => failure(503);
+  await all({ 'GET /api/cards': () => cardAnswer(), 'GET /api/sealed': productList(2) });
+  cardAnswer = hold;
+  await press('Try again');
+  assert.deepEqual(names(), ['SealedProduct 0', 'SealedProduct 1']); assert.equal(status(), 'Searching cards…');
+  await set('Card name', 'other'); await submit('form[role="search"]');
+  assert.deepEqual(names(), []);
+  cardAnswer = () => cardList(1, { stale: true });
+  await all({ 'GET /api/cards': () => cardAnswer(), 'GET /api/sealed': productList(1) });
+  cardAnswer = hold;
+  await press('Search again');
+  assert.deepEqual(names(), ['Card 0', 'SealedProduct 0']);
+});
+
+test('Sealed has its list again at once after another page’s address, and only for the same search', async () => {
+  let held = false;
+  serve({ 'GET /api/sealed/filters': lists, 'GET /api/sealed': () => held ? new Promise(() => {}) : productList(2) });
+  const show = await shownAgain('/dashboard/cards?kind=sealed&q=te', Catalog);
+  await show('visible');
+  const items = () => container.querySelectorAll('section[aria-label="Sealed results"] li').length;
+  assert.equal(items(), 2);
+  held = true;
+  // As in the browser: hidden while the address is a product's, which names no view.
+  const leave = async () => { await show('hidden'); await act(async () => window.history.pushState(null, '', '/dashboard/sealed/box?q=te')); };
+  const back = async path => { await act(async () => window.history.pushState(null, '', path)); await show('visible'); };
+  await leave(); await back('/dashboard/cards?kind=sealed&q=te');
+  assert.equal(items(), 2);
+  await leave(); await back('/dashboard/cards?kind=sealed&q=other');
+  assert.equal(items(), 0, 'another search never shows it');
 });

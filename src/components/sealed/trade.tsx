@@ -256,7 +256,7 @@ function PullFields({ card, opening, back, saved, unconfirmed, saving, returnTo 
       {failed && (
         <div role="alert" id={`${prefix}failed`} className={`sm:col-span-2 ${warningClass}`}>
           <p>We couldn’t load this card’s printings. A card saved without one never gets a market price.</p>
-          <button type="button" onClick={() => { heading.current?.focus(); detail.retry(); }} className={linkClass}>Retry printings</button>
+          <button type="button" onClick={() => { heading.current?.focus(); setUnchosen(false); detail.retry(); }} className={linkClass}>Retry printings</button>
         </div>
       )}
       <Input prefix={prefix} field="quantity" label="Quantity" errors={save.errors} type="number" min={1} step={1} inputMode="numeric" value={quantity} onChange={event => setQuantity(event.target.value)} />

@@ -133,7 +133,7 @@ Run from the repository root unless noted. Counts are test functions in the sour
 | Portfolio pages | `npm run test:portfolio` | 26 tests |
 | Analytics page | `npm run test:analytics` | 20 tests |
 | Protected pages | `npm run test:protected` | 12 tests |
-| Sealed pages | `npm run test:sealed` | 10 tests |
+| Sealed pages | `npm run test:sealed` | 22 tests |
 | Proxy integration | `npm run test:proxy` | Live Next.js and FastAPI; port 3000 must be free |
 | Login integration | `npm run test:login:integration` | Live services |
 | Dashboard integration | `npm run test:dashboard:integration` | Live services |

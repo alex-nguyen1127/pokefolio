@@ -233,9 +233,52 @@ Anything else: find a design that avoids it, or stop and ask before editing.
 
 Notes: [[sealed-product-support-build]] and [[sealed-product-support-test]].
 
+## Change 1: one combined search
+
+Status: **approved by the user on 2026-12-26**, including the `sealedShown` change and
+stopping the app. Requested the same day, after using the pages: cards and sealed products belong in one list, not
+two areas. This replaces the separate sealed section described in part 2.
+
+- **All** shows one "Results" list. Cards and products alternate from the top, each
+  in its present order, until one runs out. Every tile is the same size. Sealed
+  tiles carry a "Sealed" label, their type and price.
+- One search box, one status line and one set of page buttons. Page N holds page N
+  of both, so up to 24 cards and 24 products. The page count is the longer of the
+  two. Example: "Page 1 of 3 · 60 cards and 12 sealed products". With no sealed
+  match, the status line reads exactly as it does today.
+- Text is matched against card names, and against product and set names. It needs 2
+  characters or a filter, as cards do now.
+- The set filter applies to both. A set not linked to sealed products shows only its
+  cards. Rarity, card type and Pokémon type describe cards only, so choosing one
+  shows only cards and says so.
+- The list appears when both sources have answered, so nothing jumps. If one fails,
+  the other is shown with a short message and Try again.
+- The All, Cards and Sealed switch stays, as a way to narrow the list. Cards and
+  Sealed work as they do now.
+- Opening a result and going Back, reloading and signing in return to the same list.
+- No change to the endpoints, the database or the number of calls to the card
+  provider for a given page.
+- Also fixed: the "Choose a printing" message that stays after a retry. The other
+  open defect, in the sideways row, goes away with the row.
+
+Tests: new ones in `scripts/test_sealed.mjs` and `tests/e2e/sealed.spec.ts`, and the
+sealed scenarios that describe the old section are rewritten to describe the list.
+One existing test file changes, with the user's approval: the `sealedShown` helper in
+`tests/e2e/cards.spec.ts` waits for the combined list instead of the removed section.
+No check changes. Then the full regression suite once, and a tester check.
+
+Also approved by the user the same day, changing no check:
+
+- The setup steps in `tests/e2e/sealed.spec.ts` and
+  `tests/e2e/sealed-session.spec.ts` send the local date, as the pages do. Without
+  it, those tests fail while the local date is behind UTC.
+- `portfolio-31` in `tests/e2e/sealed.spec.ts` waits for its images before it
+  removes its made-up answers. It does not ignore errors.
+
 ## Acceptance criteria
 
-1. Sealed products can be found by name, set and type, alone and next to cards.
+1. Sealed products can be found by name, set and type, alone and in one list with
+   cards.
    Accessories and single cards do not appear among them.
 2. The daily update respects the source's rules, resumes after a stop, never loses
    saved data, and never runs in tests.

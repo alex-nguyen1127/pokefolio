@@ -10,10 +10,15 @@ test("portfolio-28 a refused pull is saved once on retry, and a tab recheck keep
   const credentials = await auth.seed(); await auth.login(page, credentials);
   const user = (await (await page.request.get("/api/auth/me")).json()).id as string;
   const path = `/api/users/${user}/portfolio/transactions`;
+  // The browser's local date, which the pages send.
+  const traded_on = await page.evaluate(() => {
+    const now = new Date();
+    return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(part => String(part).padStart(2, "0")).join("-");
+  });
   for (const type of ["BUY", "OPEN"]) {
     const response = await page.request.post(path, {
       headers: { Origin: baseURL! },
-      data: { sealed_product_id: "sealed-tin", type, quantity: 1, ...(type === "BUY" ? { price_per_unit: "18.00" } : {}) },
+      data: { sealed_product_id: "sealed-tin", type, quantity: 1, traded_on, ...(type === "BUY" ? { price_per_unit: "18.00" } : {}) },
     });
     expect(response.status()).toBe(201);
   }

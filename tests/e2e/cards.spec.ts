@@ -41,9 +41,11 @@ async function signIn(page: Page, credentials: Credentials) {
   await form.getByRole("button", { name: "Sign in", exact: true }).click();
 }
 
-/** The sealed section has its answer, so a session is not ended while it is asked. */
+/** The combined list is shown, or there is no search: a session is not ended with a sealed request open. */
 const sealedShown = (page: Page) =>
-  expect(main(page).getByTestId("sealed-preview-status")).toHaveText(/^(No|\d+) sealed/);
+  expect(main(page).getByRole("region", { name: "Search results" }).getByRole("listitem").first()
+    // Without a search nothing is listed or asked of either source.
+    .or(main(page).getByTestId("search-status").filter({ hasText: /^Enter at least/ }))).toBeVisible();
 const address = (page: Page) => { const url = new URL(page.url()); return `${url.pathname}${url.search}`; };
 
 test("cards-01 signed-out search and card pages return after login, then Browse cards works", async ({ page, auth }) => {

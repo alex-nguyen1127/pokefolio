@@ -45,7 +45,8 @@ page tests.
 
 ## Sealed products
 
-`/dashboard/cards` shows All, Cards or Sealed (`?kind=`). A sealed product has a
+`/dashboard/cards` shows All, Cards or Sealed (`?kind=`). All is one list in
+which cards and sealed products alternate, with one set of pages. A sealed product has a
 page at `/dashboard/sealed/<id>` with Buy, Sell and Opened, and a holding page at
 `/dashboard/holdings/sealed/<id>` with its openings and the cards pulled from
 them. The dashboard, history and analytics have the same All, Cards and Sealed
